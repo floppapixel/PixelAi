@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+*.bak
+*.log
+clawd_pet.plugin
+src_4.1.0.plugin

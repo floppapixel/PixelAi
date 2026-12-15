@@ -1257,7 +1257,22 @@ def test_runtime():
         p_fx._poll_chat(200.0)  # get_last_fragment() returns None -> exited chat (did=0)
         assert p_fx._chat_dialog == 0 and p_fx._chat_pending is None
         assert "chat_again" not in says, f"Must not say chat_again after exiting chat! {says}"
-        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME & chat-exit cancel verified")
+        # 33i. Offline phrase anti-repeat pool + 30s annoyance ("хватит про баг") + silence + reset
+        assert len(p_fx._OFFLINE_RULES) >= 40
+        p_fx._offline_topic_hist = {}
+        bug_replies = [p_fx._offline_match("да там баг") for _ in range(5)]
+        bug_texts = [r[2] for r in bug_replies]
+        assert len(set(bug_texts)) == 5, f"Phrases must not repeat within 30s! {bug_texts}"
+        nag = p_fx._offline_match("опять баг")
+        assert nag is not None and nag[0] == "angry" and "баг" in nag[2].lower(), nag
+        silent = p_fx._offline_match("снова баг")
+        assert silent is None, f"Must stay silent after nagging until 30s passes, got {silent}"
+        # Expire 30s window -> resets cleanly
+        for st in p_fx._offline_topic_hist.values():
+            st["t"] -= 35.0
+        fresh = p_fx._offline_match("новый баг")
+        assert fresh is not None and fresh[0] == "code", fresh
+        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit & 30s anti-repeat verified")
 
 
 if __name__ == "__main__":

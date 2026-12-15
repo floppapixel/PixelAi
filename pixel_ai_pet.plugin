@@ -8986,7 +8986,7 @@ class PixelAiPlugin(BasePlugin):
 
     _OFFLINE_RULES = (
         (re.compile(r"\b(спасибо|спс|благодарю|сенк|thanks|thx|пожалуйста)\b", re.I),
-         "happy", "heart", ("Какой же ты вежливый! ✨", "Приятно видеть вежливость ♥", "Всегда приятно, когда говорят спасибо!", "Воспитание на 10 из 10 🎩")),
+         "happy", "heart", ("Какой же ты вежливый! ✨", "Приятно видеть вежливость ♥", "Всегда приятно, когда говорят спасибо!", "Такая вежливость на 10 из 10 🎩")),
         (re.compile(r"\b(привет|приветик|здаров|хай|ку|доброе утро|добрый день|добрый вечер|hello|hi)\b", re.I),
          "happy", "spark", ("Привет-привет! Машу лапкой 👋", "О, привет! Рад тебя видеть ✨", "Здрасьте! Как настроение?", "Салют! Я тут на посту 🤖")),
         (re.compile(r"\b(спокойной ночи|споки|сладких снов|пока|бб|до завтра|спать пош)\b", re.I),
@@ -9041,7 +9041,38 @@ class PixelAiPlugin(BasePlugin):
          "joy", "star", ("С праздником!! Ура-ура! 🥳", "Лови праздничный салют и звёздочки 🎆", "Всего самого крутого! 🎂", "Пусть сбудется всё задуманное ✨")),
         (re.compile(r"\b(бесит|надоел|задолбал|раздража|достал|злюсь|выбесил)\w*", re.I),
          "angry", "anger", ("Вдох-выдох… понимаю, иногда всё реально бесит 😤", "Давай сделаем паузу на 5 минут, станет легче 🫂", "Можешь потрясти телефон — я поворчу за компанию 💢", "Не трать нервы, ты выше этого ✨")),
+        (re.compile(r"\b(проснул|встал|доброе утр|бодрое утр|еле встал)\w*", re.I),
+         "happy", "spark", ("С добрым утром! Потягиваемся ☀️", "О, проснулся! Уже выпил воды? 💧", "Новый день — новые приключения ✨", "Доброе утро! Я уже давно не сплю 🤖")),
+        (re.compile(r"\b(метро|автобус|пробк|такси|еду домой|в дороге|электричк)\w*", re.I),
+         "open", "note", ("Осторожно, двери закрываются! 🚇", "Пробки — идеальное время погладить питомца 🚗", "Хорошей дороги! Не пропусти свою остановку 👀", "Поедем вместе — я на экране не занимаю места 🚌")),
+        (re.compile(r"\b(модератор|админ|банхаммер|забанил|мут|модераци)\w*", re.I),
+         "surprised", "bang", ("Тсс, модератор рядом — ведём себя прилично 😇", "Главное не словить банхаммер 🔨", "Я ничего не нарушал, я просто пиксели! 😅", "Держим кулачки на проверке 🤞")),
+        (re.compile(r"\b(фотк|скрин|скриншот|селфи|камер[ауы]|сфотка)\w*", re.I),
+         "happy", "spark", ("О, пофоткаемся? Я уже улыбаюсь 📸", "Красивый кадр будет! ✨", "Скажи «сыр» — я готов к скриншоту 😄", "Надеюсь, я тоже попал в кадр! 👀")),
+        (re.compile(r"\b(идея|мечт|проект|план|задумк|придумал|стартап)\w*", re.I),
+         "think", "star", ("Звучит как отличный план! Записывай 💡", "Большие идеи начинаются с первого шага 🚀", "Ого, креативно! Я в деле ✨", "Зафиксировал идею в пиксельной памяти 🧠")),
+        (re.compile(r"\b(спор[ию]|доказал|аргумент|неправ|поспорил)\w*", re.I),
+         "think", "quest", ("В споре рождается истина… ну или новый спор 😄", "Я за мир, но аргумент сильный ⚖️", "Главное — не переходить на КАПС 😅", "Попкорн доставать или уже помирились? 🍿")),
+        (re.compile(r"\b(посылк|доставк|озон|ozon|валдберис|wildberries|вб|подарок|сюрприз|заказал)\w*", re.I),
+         "joy", "star", ("Ооо, посылочка едет! Обожаю распаковки 📦", "Сюрпризы — это всегда круто 🎁", "Надеюсь, курьер не заблудится 🚚", "А мне там пиксельный бантик положили? 🎀")),
+        (re.compile(r"\b(препод|училк|школ|универ|колледж|лекци|семинар)\w*", re.I),
+         "sleepy", "zzz", ("Держись на паре, я тихонько посижу в углу экрана 📚", "Ещё чуть-чуть — и звонок! 🔔", "Делаем максимально умный вид 🤓", "Знания — сила, даже если хочется спать ☕")),
+        (re.compile(r"\b(сосед|перфоратор|сверлят|ремонт|шумят)\w*", re.I),
+         "panic", "anger", ("Соседи снова достали перфоратор? Сочувствую 🔨", "Наушники на максимум и в домик 🎧", "Классика: ровно в выходной с утра пораньше 😤", "У меня аж пиксели вибрируют от этого шума 😵")),
+        (re.compile(r"\b(болею|простуд|температур|голова болит|кашель|насморк|врач|таблетк)\w*", re.I),
+         "love", "heart", ("Выздоравливай скорее! Тёплый чай и плед обязательны 🍵", "Береги себя, не геройствуй 🫂", "Отдыхай побольше — я тут посторожу чат ♥", "Шлю лечебные пиксельные обнимашки ✨")),
+        (re.compile(r"\b(море|горы|самолёт|самолет|поезд|путешеств|билет|чемодан|отдых)\w*", re.I),
+         "joy", "star", ("Возьми меня в чемодан! Я почти не занимаю места 🧳", "Чемоданное настроение — лучшее настроение ✈️", "Ооо, завидую белой пиксельной завистью 🌊", "Не забудь зарядку и пауэрбанк! 🔋")),
+        (re.compile(r"\b(релиз|обнов|апдейт|верси|бета|тестир|патч|ченджлог)\w*", re.I),
+         "code", "star", ("Обнова подъехала! Надеюсь, без новых багов 🚀", "Бета-тестерам памятник при жизни 🏆", "Релиз в пятницу? Смело! 😅", "Свежая версия — всегда кайф ✨")),
     )
+    _OFFLINE_NAG_PHRASES = (
+        "Может хватит в каждом сообщении говорить про «%s»? 😅",
+        "Опять «%s»?! Давай сменим тему! 🙃",
+        "Я уже понял про «%s», давай о чём-нибудь другом 🤨",
+        "Снова «%s»… у меня скоро пиксели устанут от этого слова 😅",
+    )
+    _OFFLINE_NAG_WINDOW = 30.0
     _OFFLINE_8BALL = (
         "🎱 Определённо да!", "🎱 Скорее всего да ✨", "🎱 Звёзды говорят «попробуй»!",
         "🎱 Хм, лучше подождать немного…", "🎱 Вряд ли, подумай ещё раз", "🎱 Точно да! Вперёд!",
@@ -9802,7 +9833,34 @@ class PixelAiPlugin(BasePlugin):
     def _has_ai_ready(self):
         return bool(self._active_api_key()) or self._provider() == AI_PROVIDER_LOCAL
 
-    def _offline_match(self, text):
+    def _offline_pick_rule_phrase(self, idx_r, word, phrases, allow_silence=True):
+        """Подбирает неповторяющуюся фразу по теме; если все фразы темы кончились
+        раньше 30-секундного таймаута надоедливости — ворчит и замолкает до конца окна."""
+        now = time.monotonic()
+        hist = getattr(self, "_offline_topic_hist", None)
+        if not isinstance(hist, dict):
+            hist = {}
+            self._offline_topic_hist = hist
+        window = float(getattr(self, "_OFFLINE_NAG_WINDOW", 30.0))
+        st = hist.get(idx_r)
+        if st is None or (now - st["t"]) >= window:
+            st = {"t": now, "used": set(), "nagged": False}
+            hist[idx_r] = st
+        st["t"] = now
+        unused = [i for i in range(len(phrases)) if i not in st["used"]]
+        if unused:
+            pick = random.choice(unused)
+            st["used"].add(pick)
+            return ("normal", phrases[pick])
+        if not st["nagged"]:
+            st["nagged"] = True
+            topic = str(word or "это").strip().lower()[:24]
+            return ("nag", random.choice(self._OFFLINE_NAG_PHRASES) % topic)
+        if allow_silence:
+            return ("silent", None)
+        return ("normal", random.choice(phrases))
+
+    def _offline_match(self, text, allow_silence=True):
         """Оффлайн-реакция по смыслу текста (свои триггеры, калькулятор, кубики, время, вежливость и др.)."""
         s = str(text or "").strip()
         if not s:
@@ -9821,14 +9879,21 @@ class PixelAiPlugin(BasePlugin):
         if any(w in low for w in ("шар судьбы", "да или нет", "стоит ли ", "повезёт ли")):
             return ("think", "star", random.choice(self._OFFLINE_8BALL))
         for idx_r, (rx, emo, part, phrases) in enumerate(self._OFFLINE_RULES):
-            if rx.search(s):
+            m = rx.search(s)
+            if m:
                 if idx_r == 0:  # «спасибо / благодарю» → прогресс ачивки «Вежливый хозяин»
                     self._ach_bump("polite", 1)
-                return (emo, part, random.choice(phrases))
+                kind, line = self._offline_pick_rule_phrase(idx_r, m.group(0), phrases, allow_silence=allow_silence)
+                if kind == "silent" or not line:
+                    return None
+                if kind == "nag":
+                    return ("angry", "anger", line)
+                return (emo, part, line)
         return None
 
-    def _offline_react_trigger(self, text, force=False):
-        hit = self._offline_match(text)
+    def _offline_react_trigger(self, text, force=False, hit=None):
+        if hit is None:
+            hit = self._offline_match(text, allow_silence=True)
         if not hit:
             return False
         emo, part, reply = hit
@@ -9839,7 +9904,7 @@ class PixelAiPlugin(BasePlugin):
 
     def _offline_chat_reply(self, text):
         """Живой ответ питомца в чате, даже если пользователь ещё не подключал API-ключ."""
-        hit = self._offline_match(text)
+        hit = self._offline_match(text, allow_silence=False)
         if hit:
             emo, part, reply = hit
             self._apply_emotion(emo, speak=False)
@@ -9893,8 +9958,8 @@ class PixelAiPlugin(BasePlugin):
                     self._spawn_particle(self._pet_fx_kind())
                 if not self._has_ai_ready() and self._offline_react_trigger(body, force=True):
                     pass
-                elif self._offline_match(body) and random.random() < 0.45:
-                    self._offline_react_trigger(body, force=False)
+                elif random.random() < 0.45 and self._offline_react_trigger(body, force=False):
+                    pass
                 elif body.isupper() and len(body) > 6:
                     self._say("caps", force=True)
                 elif chars > 300:

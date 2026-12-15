@@ -1272,7 +1272,17 @@ def test_runtime():
             st["t"] -= 35.0
         fresh = p_fx._offline_match("новый баг")
         assert fresh is not None and fresh[0] == "code", fresh
-        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit & 30s anti-repeat verified")
+        # 33j. Native Telegram theme tokens (no AI-slop violet/terracotta defaults) & asymmetric sheet/bubble drawables
+        p_fx._cfg["ui_theme"] = 0
+        p_fx._cfg["ui_accent"] = 0
+        p_fx.set_setting("ui_accent_hex", "")
+        pal0 = p_fx._ui_palette()
+        for k in ("header", "header_text", "header_icon", "input_bg", "surface_alt", "service_bg", "bubble_out_time", "handle"):
+            assert k in pal0, f"Missing native Telegram palette token: {k}"
+        assert pal0["native_tg"] is True and pal0["glass"] is False
+        assert 0xFF9B6BFF not in ns["UI_ACCENT_COLORS"] and 0xFFD97757 not in ns["UI_ACCENT_COLORS"]
+        assert p_fx._sheet_bg(floating=False) is not None
+        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit, 30s anti-repeat & native Telegram UI verified")
 
 
 if __name__ == "__main__":

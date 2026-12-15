@@ -241,7 +241,7 @@ def test_runtime():
     assert ns["__app_version__"] == ">=13.1.1", ns["__app_version__"]
     assert "clawd_poop" not in ns["__icon__"], ns["__icon__"]
     desc = ns["__description__"]
-    assert "0.1" in desc and "standalone" in desc, desc
+    assert "0.1" in desc and "самостоятельный" in desc, desc
     assert all("Liquid Glass" not in x for x in ns["UI_THEME_ITEMS"] + ns["UI_BG_ITEMS"] + ns["UI_BUBBLE_ITEMS"] + ns["UI_PET_BUBBLE_ITEMS"])
     assert any("Blur" in x for x in ns["UI_THEME_ITEMS"])
     assert "run_digest" in ns["TOOL_SPECS"]

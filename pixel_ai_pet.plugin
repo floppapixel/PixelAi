@@ -132,11 +132,7 @@ __description__ = (
     "PixelAi v0.1 — самостоятельный пиксельный компаньон и AI-агент для exteraGram. "
     "Работает без API-ключа (реакции, угощения, мини-игры, магазин аксессуаров, Pomodoro, калькулятор, "
     "редактор спрайтов 18×13, фото из сети) и с облачными/локальными AI (подвижный чат, файлы, веб-поиск, дайджест). "
-    "Открыть чат: кнопка в чате или 3 тапа по питомцу.\n\n"
-    "PixelAi v0.1 — standalone pixel companion & AI agent for exteraGram. "
-    "Works offline without an API key (reactions, treats, mini-games, hat shop, Pomodoro, calculator, "
-    "18×13 sprite editor, web photos) or with cloud/local AI (movable chat, files, web search, digest). "
-    "Open chat via chat button or triple-tap the pet."
+    "Открыть чат: кнопка в чате или 3 тапа по питомцу."
 )
 __author__ = "@pixelfloppa"
 __version__ = "0.1"

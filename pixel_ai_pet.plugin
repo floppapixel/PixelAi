@@ -142,7 +142,7 @@ __author__ = "@pixelfloppa"
 __version__ = "0.1"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.4.3"
-__category__ = "tools"
+__category__ = ["tools", "ai", "fun"]
 __icon__ = "PixelBot/0"
 __min_version__ = "12.10.6"
 

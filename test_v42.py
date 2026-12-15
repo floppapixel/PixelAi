@@ -1282,7 +1282,20 @@ def test_runtime():
         assert pal0["native_tg"] is True and pal0["glass"] is False
         assert 0xFF9B6BFF not in ns["UI_ACCENT_COLORS"] and 0xFFD97757 not in ns["UI_ACCENT_COLORS"]
         assert p_fx._sheet_bg(floating=False) is not None
-        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit, 30s anti-repeat & native Telegram UI verified")
+        # 33k. Better-UI + Better-Typography native Telegram primitives (_font, _typo, _EMOJI_TO_TG_ICON, _tg_drawable, _ripple_selector, _nav_icon_btn)
+        assert isinstance(p_fx._EMOJI_TO_TG_ICON, dict) and len(p_fx._EMOJI_TO_TG_ICON) >= 30
+        for em_k, em_v in p_fx._EMOJI_TO_TG_ICON.items():
+            assert isinstance(em_v, tuple) and len(em_v) >= 1 and all(isinstance(x, str) and x for x in em_v), (em_k, em_v)
+        tv_t = sys.modules["android.widget"].TextView()
+        for role in ("sheet_title", "bar_title", "bar_sub", "section", "body", "row_title", "row_sub", "button", "chip", "time", "code"):
+            p_fx._typo(tv_t, role, 0.0)
+        assert p_fx._font("regular") is not None
+        assert p_fx._font("mono") is not None
+        assert p_fx._tg_drawable(None, ("ic_ab_back",), 0xFFFFFFFF) is None  # graceful fallback without real Android Resources
+        p_fx._ripple_selector(0xFF3390EC, 10)
+        btn_nav = p_fx._nav_icon_btn(None, "✕", lambda: None, icon=("msg_close", "ic_close_white"), nudge_x_dp=1.0)
+        assert btn_nav is not None
+        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit, 30s anti-repeat & native Telegram UI (better-ui + better-typography) verified")
 
 
 if __name__ == "__main__":

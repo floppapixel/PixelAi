@@ -3604,16 +3604,12 @@ class PixelAiPlugin(BasePlugin):
         self._attach_sheet_drag(top_bar, root, card, self._close_panel)
         head = TextView(activity)
         head.setText(str(title))
-        head.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19.0 + pal["fd"])
+        self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
-        try:
-            head.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
         self._attach_sheet_drag(head, root, card, self._close_panel)
         top_bar.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
-        x_btn = self._nav_icon_btn(activity, "✕", self._close_panel, 36, color=pal["sub"])
-        top_bar.addView(x_btn, LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(36)))
+        x_btn = self._nav_icon_btn(activity, "✕", self._close_panel, 40, color=pal["sub"], icon=("msg_close", "ic_close_white"))
+        top_bar.addView(x_btn, LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)))
         card.addView(top_bar, LinearLayout.LayoutParams(-1, -2))
 
         note = str(note or "").strip()
@@ -4538,18 +4534,19 @@ class PixelAiPlugin(BasePlugin):
         if self._coins:
             self._end_game()
         pal = self._ui_palette()
+        glass = bool(pal.get("glass"))
         top_safe, bot_safe, _sw, sh = self._safe_insets(activity)
         root = self._overlay_root(activity, on_dismiss=self._close_panel)
         card = LinearLayout(activity)
         card.setOrientation(LinearLayout.VERTICAL)
         card.setClickable(True)
-        card.setBackground(self._card_bg())
+        card.setBackground(self._sheet_bg(floating=glass))
         try:
-            card.setElevation(float(AndroidUtilities.dp(14)))
+            card.setElevation(float(AndroidUtilities.dp(12)))
         except Exception:
             pass
-        pad = AndroidUtilities.dp(16)
-        card.setPadding(pad, 0, pad, pad)
+        pad = AndroidUtilities.dp(18)
+        card.setPadding(pad, 0, pad, AndroidUtilities.dp(14) if glass else (bot_safe + AndroidUtilities.dp(14)))
         hbar, hlp = self._sheet_handle(activity, root=root, card=card, on_dismiss=self._close_panel)
         card.addView(hbar, hlp)
 
@@ -4558,39 +4555,35 @@ class PixelAiPlugin(BasePlugin):
         top_bar.setGravity(Gravity.CENTER_VERTICAL)
         self._attach_sheet_drag(top_bar, root, card, self._close_panel)
         head = TextView(activity)
-        head.setText("🚀 Локальные модели")
-        head.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19.0)
+        head.setText("Локальные модели")
+        self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
-        try:
-            head.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
         self._attach_sheet_drag(head, root, card, self._close_panel)
         top_bar.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
-        top_bar.addView(self._tg26_circle_btn(activity, "✕", self._close_panel, 36),
-                        LinearLayout.LayoutParams(AndroidUtilities.dp(34), AndroidUtilities.dp(34)))
+        top_bar.addView(self._nav_icon_btn(activity, "✕", self._close_panel, 40, color=pal["sub"], icon=("msg_close", "ic_close_white")),
+                        LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)))
         card.addView(top_bar, LinearLayout.LayoutParams(-1, -2))
 
         picked = self._local_selected_file()
         status_tv = TextView(activity)
-        status_tv.setText("⏳ Проверяю сервер… • Файл: %s" % (os.path.basename(picked) if picked else "не выбран"))
-        status_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5 + pal["fd"])
+        status_tv.setText("Проверяю сервер…  Файл: %s" % (os.path.basename(picked) if picked else "не выбран"))
+        self._typo(status_tv, "row_sub", pal["fd"])
         status_tv.setTextColor(pal["sub"])
         slp = LinearLayout.LayoutParams(-1, -2)
         slp.topMargin = AndroidUtilities.dp(4)
         card.addView(status_tv, slp)
 
-        # Строка поиска Hugging Face (стеклянная капсула Telegram 2026)
+        # Строка поиска Hugging Face (концентрический радиус 12dp + векторная иконка поиска)
         search_bar = LinearLayout(activity)
         search_bar.setOrientation(LinearLayout.HORIZONTAL)
         search_bar.setGravity(Gravity.CENTER_VERTICAL)
-        search_bar.setBackground(self._round_bg(pal["pill"], 18, pal["rim"]))
-        search_bar.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4))
+        search_bar.setBackground(self._round_bg(pal["surface_alt"], 12))
+        search_bar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(3), AndroidUtilities.dp(4), AndroidUtilities.dp(3))
         edit = EditText(activity)
         edit.setHint("Поиск GGUF на Hugging Face (qwen3, gemma…)")
         edit.setText(str(self.get_setting("hf_search", "") or ""))
         edit.setSingleLine(True)
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.0 + pal["fd"])
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0 + pal["fd"])
         edit.setTextColor(pal["text"])
         edit.setHintTextColor(pal["sub"])
         edit.setBackground(None)
@@ -4604,26 +4597,21 @@ class PixelAiPlugin(BasePlugin):
                 return
             self._hf_search()
 
-        sbtn = self._tg26_circle_btn(activity, "🔍", do_search, 36, accent=True)
-        search_bar.addView(sbtn, LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(36)))
+        sbtn = self._nav_icon_btn(activity, "→", do_search, 38, accent=True, icon=("msg_search", "ic_ab_search"))
+        search_bar.addView(sbtn, LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
         sblp = LinearLayout.LayoutParams(-1, -2)
         sblp.topMargin = AndroidUtilities.dp(10)
         card.addView(search_bar, sblp)
 
-        # Сгруппированный список популярных GGUF в стиле Telegram 2026
         scroll = ScrollView(activity)
         self._try("local scroll bar", scroll.setVerticalScrollBarEnabled, False)
         box = LinearLayout(activity)
         box.setOrientation(LinearLayout.VERTICAL)
         lbl = TextView(activity)
         lbl.setText("Популярные лёгкие GGUF-модели")
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5)
+        self._typo(lbl, "section", pal["fd"])
         lbl.setTextColor(pal["accent"])
-        try:
-            lbl.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
-        lbl.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10), 0, AndroidUtilities.dp(6))
+        lbl.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(12), 0, AndroidUtilities.dp(6))
         box.addView(lbl, LinearLayout.LayoutParams(-1, -2))
         pick_rows = [("🤖 %s\n%s" % (repo.split("/")[-1], hint), lambda r=repo: self._hf_model(r))
                      for repo, hint in HF_PICKS]
@@ -4633,24 +4621,26 @@ class PixelAiPlugin(BasePlugin):
 
         def enable_local():
             self._on_cfg_change("ai_provider", AI_PROVIDER_LOCAL)
-            self._notify("Провайдер переключён на «Локально» ✓")
+            self._notify("Провайдер переключён на «Локально»")
 
-        run_label = ("▶ Импорт и запуск %s (Ollama)" % self._ollama_model_alias(picked)) if picked else "📂 Выбрать свой файл .gguf"
+        run_label = ("Импорт и запуск %s (Ollama)" % self._ollama_model_alias(picked)) if picked else "Выбрать файл .gguf с телефона"
         for idx, (label, fn) in enumerate((
             (run_label, self._local_run_selected if picked else self._show_local_gguf_picker),
-            ("📂 Выбрать другой файл .gguf", self._show_local_gguf_picker),
-            ("🛑 Остановить Ollama (команда pkill ollama)", lambda: self._copy_text("pkill ollama")),
-            ("Закрыть", self._close_panel),
+            ("Выбрать другой файл .gguf", self._show_local_gguf_picker),
+            ("Скопировать команду остановки (pkill ollama)", lambda: self._copy_text("pkill ollama")),
         )):
             btn = self._make_button(activity, label, fn, accent=(idx == 0))
             blp = LinearLayout.LayoutParams(-1, -2)
-            blp.topMargin = AndroidUtilities.dp(6)
+            blp.topMargin = AndroidUtilities.dp(8)
             card.addView(btn, blp)
 
         clp = FrameLayout.LayoutParams(-1, -2)
         clp.gravity = Gravity.BOTTOM
-        m = AndroidUtilities.dp(12)
-        clp.setMargins(m, top_safe + m, m, bot_safe + AndroidUtilities.dp(10))
+        if glass:
+            m = AndroidUtilities.dp(12)
+            clp.setMargins(m, top_safe + m, m, bot_safe + AndroidUtilities.dp(10))
+        else:
+            clp.setMargins(0, top_safe + AndroidUtilities.dp(24), 0, 0)
         root.addView(card, clp)
         activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
         self._panel = root
@@ -10829,13 +10819,19 @@ class PixelAiPlugin(BasePlugin):
         if activity is None or self._decor is None or self._incognito_hidden:
             return
         self._close_pet_pic()
+        pal = self._ui_palette()
         top_safe, bot_safe, sw, sh = self._safe_insets(activity)
         card = LinearLayout(activity)
         card.setOrientation(LinearLayout.VERTICAL)
-        card.setBackground(self._card_bg(18))
+        cbg = GradientDrawable()
+        cbg.setCornerRadius(float(AndroidUtilities.dp(18)))
+        cbg.setColor(pal["sheet"])
+        cbg.setStroke(max(1, AndroidUtilities.dp(0.75)),
+                      as_java_color(0x1AFFFFFF if pal["dark"] else 0x1A000000))
+        card.setBackground(cbg)
         card.setClickable(True)
         try:
-            card.setElevation(float(AndroidUtilities.dp(18)))
+            card.setElevation(float(AndroidUtilities.dp(14)))
         except Exception:
             pass
         pad = AndroidUtilities.dp(6)
@@ -10845,41 +10841,38 @@ class PixelAiPlugin(BasePlugin):
         img.setScaleType(ImageView.ScaleType.CENTER_CROP)
         img.setImageBitmap(bmp)
         img_box = FrameLayout(activity)
+        img_box.setBackground(self._round_bg(pal["surface_alt"], 12))
+        try:
+            img_box.setClipToOutline(True)
+        except Exception:
+            pass
         img_box.addView(img, FrameLayout.LayoutParams(img_w, img_h))
-        # Кнопка «🔄» — принести другую картинку, и «✕» — закрыть (сама карточка не исчезает!)
-        r_btn = TextView(activity)
-        r_btn.setText("🔄")
-        r_btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.0)
-        r_btn.setTextColor(as_java_color(0xFFFFFFFF))
-        r_btn.setGravity(Gravity.CENTER)
-        r_btn.setBackground(self._round_bg(as_java_color(0xB8000000), 14))
-        r_btn.setClickable(True)
-        r_btn.setOnClickListener(self._keep_listener(
-            ClickProxy(lambda _v, q=query: self._pet_bring_picture(manual=True, query=q or None)), "ui"))
-        rlp = FrameLayout.LayoutParams(AndroidUtilities.dp(28), AndroidUtilities.dp(28))
+        # Кнопки нативных иконок: обновить картинку и закрыть (карточка остаётся до закрытия)
+        r_btn = self._nav_icon_btn(
+            activity, "↻",
+            lambda q=query: self._pet_bring_picture(manual=True, query=q or None),
+            size_dp=30, bg=as_java_color(0x99000000), fg=as_java_color(0xFFFFFFFF),
+            icon=("msg_retry", "msg_reset"), icon_dp=16)
+        rlp = FrameLayout.LayoutParams(AndroidUtilities.dp(30), AndroidUtilities.dp(30))
         rlp.gravity = Gravity.TOP | Gravity.LEFT
         rlp.setMargins(AndroidUtilities.dp(6), AndroidUtilities.dp(6), 0, 0)
         img_box.addView(r_btn, rlp)
 
-        x_btn = TextView(activity)
-        x_btn.setText("✕")
-        x_btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5)
-        x_btn.setTextColor(as_java_color(0xFFFFFFFF))
-        x_btn.setGravity(Gravity.CENTER)
-        x_btn.setBackground(self._round_bg(as_java_color(0xB8000000), 14))
-        x_btn.setClickable(True)
-        x_btn.setOnClickListener(self._keep_listener(ClickProxy(lambda _v: self._close_pet_pic()), "ui"))
-        xlp = FrameLayout.LayoutParams(AndroidUtilities.dp(28), AndroidUtilities.dp(28))
+        x_btn = self._nav_icon_btn(
+            activity, "✕", self._close_pet_pic,
+            size_dp=30, bg=as_java_color(0x99000000), fg=as_java_color(0xFFFFFFFF),
+            icon=("msg_close", "ic_close_white"), icon_dp=16)
+        xlp = FrameLayout.LayoutParams(AndroidUtilities.dp(30), AndroidUtilities.dp(30))
         xlp.gravity = Gravity.TOP | Gravity.RIGHT
         xlp.setMargins(0, AndroidUtilities.dp(6), AndroidUtilities.dp(6), 0)
         img_box.addView(x_btn, xlp)
         card.addView(img_box, LinearLayout.LayoutParams(img_w, img_h))
         cap = TextView(activity)
         cap.setText(str(caption)[:52])
-        cap.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.0)
-        cap.setTextColor(self._ui_palette()["text"])
+        self._typo(cap, "row_sub", pal["fd"])
+        cap.setTextColor(pal["text"])
         cap.setGravity(Gravity.CENTER)
-        cap.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(4))
+        cap.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(7), AndroidUtilities.dp(8), AndroidUtilities.dp(5))
         card.addView(cap, LinearLayout.LayoutParams(img_w, -2))
         # Карточку с картинкой можно перетаскивать по экрану пальцем
         cw, ch = AndroidUtilities.dp(236), AndroidUtilities.dp(212)
@@ -11199,14 +11192,182 @@ class PixelAiPlugin(BasePlugin):
             return self._round_bg(pal["sheet"], rad, stroke)
         return self._round_radii_bg(pal["sheet"], (rad, rad, 0, 0), stroke)
 
-    def _nav_icon_btn(self, context, label, fn, size_dp=38, color=None, accent=False):
-        """Чистая нативная иконка-кнопка ActionBar без лишних обведённых кружков (в духе Telegram Android)."""
+    _EMOJI_TO_TG_ICON = {
+        "🕘": ("msg_recent", "msg_history"),
+        "✚": ("msg_plus", "msg_add"),
+        "+": ("msg_plus", "msg_add"),
+        "🤖": ("msg_bot", "msg_bot_commands"),
+        "🛡": ("msg_secret", "msg_permissions"),
+        "🔔": ("msg_notifications", "msg_unmute"),
+        "📝": ("msg_edit", "msg_log"),
+        "🧠": ("msg_info", "msg_bot"),
+        "🎨": ("msg_colors", "msg_palette"),
+        "🖌": ("msg_photo_settings", "msg_colors"),
+        "📰": ("msg_channel", "msg_list"),
+        "🖼": ("msg_photo_settings", "msg_photos"),
+        "🪑": ("msg_emoji_cat", "msg_smile"),
+        "🪙": ("msg_stats", "msg_gift_premium"),
+        "🎮": ("msg_reactions", "msg_emoji_cat"),
+        "⏱": ("msg_recent", "msg_calendar"),
+        "💬": ("msg_discussion", "msg_message"),
+        "🏆": ("msg_stats", "msg_reactions"),
+        "⏸": ("msg_block", "msg_mute"),
+        "📍": ("msg_location", "msg_pin"),
+        "🐞": ("msg_info", "msg_help"),
+        "❔": ("msg_help", "msg_info"),
+        "📱": ("msg_bot_commands", "msg_settings"),
+        "☁️": ("msg_download", "msg_language"),
+        "☁": ("msg_download", "msg_language"),
+        "⚡": ("msg_bot_commands", "msg_retry"),
+        "🟠": ("msg_bot", "msg_language"),
+        "🚀": ("msg_bot_commands", "msg_send"),
+        "🎭": ("msg_emoji_cat", "msg_reactions"),
+        "📂": ("msg_folder", "msg_attach"),
+        "📁": ("msg_folder", "msg_attach"),
+        "🛑": ("msg_block", "msg_delete"),
+        "🗑": ("msg_delete", "msg_clear"),
+        "🔗": ("msg_link", "msg_sharefile"),
+        "🔍": ("msg_search", "ic_ab_search"),
+        "🌐": ("msg_language", "msg_link"),
+        "⚙": ("msg_settings", "msg_bot_commands"),
+        "✓": ("msg_select", "ic_ab_done"),
+        "▶": ("msg_send", "msg_play"),
+        "✊": ("msg_reactions", "msg_emoji_cat"),
+        "🔢": ("msg_stats", "msg_list"),
+        "🍕": ("msg_emoji_food", "msg_reactions"),
+        "🛍": ("msg_stats", "msg_folder"),
+    }
+
+    def _font(self, role="regular"):
+        """Нативные шрифты Telegram Android: Roboto Medium (500) для заголовков/кнопок, Regular (400) для текста."""
+        if role == "mono":
+            return Typeface.MONOSPACE
+        if role == "medium":
+            try:
+                tf = AndroidUtilities.getTypeface("fonts/rmedium.ttf")
+                if tf is not None:
+                    return tf
+            except Exception:
+                pass
+            try:
+                return AndroidUtilities.bold()
+            except Exception:
+                return Typeface.DEFAULT_BOLD
+        return Typeface.DEFAULT
+
+    def _typo(self, tv, role, fd=None):
+        """Единая типографическая шкала (better-typography): размер, вес, интерлиньяж, tnum, оптическая подрезка."""
+        if fd is None:
+            fd = self._ui_palette().get("fd", 0.0)
+        specs = {
+            "sheet_title": (20.0, "medium", 1.20, -0.015, False, False),
+            "bar_title":   (18.0, "medium", 1.15, -0.010, False, False),
+            "bar_sub":     (13.0, "regular", 1.15, 0.0, False, False),
+            "section":     (13.5, "medium", 1.25, 0.010, False, False),
+            "body":        (15.0, "regular", 1.42, 0.0, False, False),
+            "row_title":   (15.5, "regular", 1.25, 0.0, False, False),
+            "row_sub":     (13.0, "regular", 1.32, 0.0, False, False),
+            "button":      (14.5, "medium", 1.15, 0.010, True, False),
+            "chip":        (12.5, "medium", 1.10, 0.005, True, False),
+            "time":        (11.5, "regular", 1.10, 0.0, True, True),
+            "code":        (12.5, "mono", 1.38, 0.0, False, True),
+        }
+        size, weight, lh, ls, trim, tnum = specs.get(role, (15.0, "regular", 1.40, 0.0, False, False))
+        try:
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, float(size + (fd if role not in ("time", "chip", "code") else 0.0)))
+        except Exception:
+            pass
+        try:
+            tv.setTypeface(self._font(weight))
+        except Exception:
+            pass
+        try:
+            tv.setLineSpacing(0.0, float(lh))
+        except Exception:
+            pass
+        if ls:
+            try:
+                tv.setLetterSpacing(float(ls))
+            except Exception:
+                pass
+        if trim:
+            try:
+                tv.setIncludeFontPadding(False)
+            except Exception:
+                pass
+        if tnum:
+            try:
+                tv.setFontFeatureSettings("tnum")
+            except Exception:
+                pass
+        return tv
+
+    def _tg_drawable(self, ctx, names, tint_color):
+        """Загружает настоящий векторный drawable из ресурсов Telegram/exteraGram и красит под текущую тему."""
+        if ctx is None or not names:
+            return None
+        if isinstance(names, str):
+            names = (names,)
+        try:
+            res = ctx.getResources()
+            pkg = ctx.getPackageName()
+            pd_mode = jclass("android.graphics.PorterDuff$Mode").SRC_IN
+            pd_cf = jclass("android.graphics.PorterDuffColorFilter")
+            for name in names:
+                rid = int(res.getIdentifier(str(name), "drawable", pkg))
+                if rid > 0:
+                    dr = res.getDrawable(rid)
+                    if dr is not None:
+                        dr = dr.mutate()
+                        dr.setColorFilter(pd_cf(jint(tint_color), pd_mode))
+                        return dr
+        except Exception:
+            pass
+        return None
+
+    def _ripple_selector(self, bg_color, radius_dp=0, circle=False):
+        """Нативный Android/Telegram ripple-отклик при нажатии (Theme.createSelectorDrawable)."""
         pal = self._ui_palette()
-        btn = TextView(context)
-        btn.setText(str(label))
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.0 if not accent else 17.0)
-        btn.setTextColor(as_java_color(0xFFFFFFFF) if accent else (color if color is not None else pal["header_icon"]))
-        btn.setGravity(Gravity.CENTER)
+        press_rgb = 0x22FFFFFF if pal["dark"] else 0x18000000
+        try:
+            if circle and bg_color is None:
+                sel = Theme.createSelectorDrawable(as_java_color(press_rgb), 1)
+                if sel is not None:
+                    return sel
+            if bg_color is not None:
+                pressed = mix_color(int(bg_color) & 0xFFFFFFFF, 0xFFFFFFFF if pal["dark"] else 0xFF000000, 0.14)
+                sel = Theme.createSimpleSelectorRoundRectDrawable(
+                    int(AndroidUtilities.dp(radius_dp)), bg_color, as_java_color(pressed))
+                if sel is not None:
+                    return sel
+        except Exception:
+            pass
+        if bg_color is not None:
+            return self._round_bg(bg_color, radius_dp)
+        return None
+
+    def _nav_icon_btn(self, context, label, fn, size_dp=42, color=None, accent=False, icon=None, nudge_x_dp=0):
+        """Нативная кнопка-иконка Telegram: настоящий векторный drawable + ripple (фолбэк — чистый символ)."""
+        pal = self._ui_palette()
+        tint = as_java_color(0xFFFFFFFF) if accent else (color if color is not None else pal["header_icon"])
+        dr = self._tg_drawable(context, icon, tint) if icon else None
+        if dr is not None:
+            btn = ImageView(context)
+            btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE)
+            btn.setImageDrawable(dr)
+            pad = AndroidUtilities.dp(max(7, (size_dp - 22) // 2))
+            nx = AndroidUtilities.dp(nudge_x_dp) if nudge_x_dp else 0
+            btn.setPadding(pad + max(0, nx), pad, pad + max(0, -nx), pad)
+        else:
+            btn = TextView(context)
+            btn.setText(str(label))
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.0 if not accent else 17.0)
+            btn.setTextColor(tint)
+            btn.setGravity(Gravity.CENTER)
+            try:
+                btn.setIncludeFontPadding(False)
+            except Exception:
+                pass
         if accent:
             bg = GradientDrawable()
             bg.setShape(GradientDrawable.OVAL)
@@ -11218,7 +11379,11 @@ class PixelAiPlugin(BasePlugin):
             bg.setColor(pal["surface_alt"])
             btn.setBackground(bg)
         else:
-            btn.setBackgroundColor(as_java_color(0x00000000))
+            rip = self._ripple_selector(None, circle=True)
+            if rip is not None:
+                btn.setBackground(rip)
+            else:
+                btn.setBackgroundColor(as_java_color(0x00000000))
         btn.setClickable(True)
         btn.setOnClickListener(self._keep_listener(ClickProxy(lambda v: (
             self._anim_tap_bounce(v), self._try("кнопка " + str(label), fn)))))
@@ -11268,13 +11433,13 @@ class PixelAiPlugin(BasePlugin):
         return btn
 
     def _tg26_group_card(self, context, rows):
-        """Нативный список Telegram Android: плоские строки >=48dp с тонкими разделителями,
-        спокойным тональным бейджем (без пёстрых радужных квадратов) и шевроном ›."""
+        """Нативный список Telegram Android: строки >=52dp с реальными векторными иконками Telegram,
+        нативным ripple-откликом, Roboto Medium/Regular и тонкими разделителями."""
         pal = self._ui_palette()
         card = LinearLayout(context)
         card.setOrientation(LinearLayout.VERTICAL)
         if pal.get("glass"):
-            card.setBackground(self._round_bg(pal["card"], min(16, pal["radius"]), pal["rim"]))
+            card.setBackground(self._round_bg(pal["card"], min(14, pal["radius"]), pal["rim"]))
         else:
             card.setBackgroundColor(as_java_color(0x00000000))
         for idx, row in enumerate(rows):
@@ -11298,31 +11463,47 @@ class PixelAiPlugin(BasePlugin):
             item = LinearLayout(context)
             item.setOrientation(LinearLayout.HORIZONTAL)
             item.setGravity(Gravity.CENTER_VERTICAL)
-            item.setMinimumHeight(AndroidUtilities.dp(48))
-            item.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10),
-                            AndroidUtilities.dp(8), AndroidUtilities.dp(10))
+            item.setMinimumHeight(AndroidUtilities.dp(52))
+            item.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(10),
+                            AndroidUtilities.dp(6), AndroidUtilities.dp(10))
+            rip = self._ripple_selector(as_java_color(0x00000000), 10)
+            if rip is not None:
+                item.setBackground(rip)
             item.setClickable(True)
             item.setOnClickListener(self._keep_listener(
                 ClickProxy(lambda _v, f=fn, t=main_t: self._try("пункт " + t, f))))
 
-            badge = TextView(context)
-            badge.setText(badge_txt)
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0)
-            badge.setTextColor(pal["accent"])
-            badge.setGravity(Gravity.CENTER)
-            bbg = GradientDrawable()
-            bbg.setShape(GradientDrawable.OVAL)
-            bbg.setColor(pal["accent_soft"])
-            badge.setBackground(bbg)
-            blp = LinearLayout.LayoutParams(AndroidUtilities.dp(34), AndroidUtilities.dp(34))
-            blp.rightMargin = AndroidUtilities.dp(14)
-            item.addView(badge, blp)
+            # Настоящая векторная иконка Telegram вместо пёстрых эмодзи-квадратов
+            icon_names = self._EMOJI_TO_TG_ICON.get(badge_txt) or ("msg_info",)
+            dr = self._tg_drawable(context, icon_names, pal["sub"])
+            if dr is not None:
+                ico = ImageView(context)
+                ico.setScaleType(ImageView.ScaleType.CENTER_INSIDE)
+                ico.setImageDrawable(dr)
+                ico.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(6),
+                               AndroidUtilities.dp(6), AndroidUtilities.dp(6))
+                blp = LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(36))
+                blp.rightMargin = AndroidUtilities.dp(14)
+                item.addView(ico, blp)
+            else:
+                badge = TextView(context)
+                badge.setText(badge_txt)
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0)
+                badge.setTextColor(pal["accent"])
+                badge.setGravity(Gravity.CENTER)
+                bbg = GradientDrawable()
+                bbg.setShape(GradientDrawable.OVAL)
+                bbg.setColor(pal["accent_soft"])
+                badge.setBackground(bbg)
+                blp = LinearLayout.LayoutParams(AndroidUtilities.dp(34), AndroidUtilities.dp(34))
+                blp.rightMargin = AndroidUtilities.dp(14)
+                item.addView(badge, blp)
 
             col = LinearLayout(context)
             col.setOrientation(LinearLayout.VERTICAL)
             tv = TextView(context)
             tv.setText(main_t)
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5 + pal["fd"])
+            self._typo(tv, "row_title", pal["fd"])
             tv.setTextColor(pal["text"])
             tv.setMaxLines(2)
             tv.setEllipsize(TextUtils.TruncateAt.END)
@@ -11330,19 +11511,26 @@ class PixelAiPlugin(BasePlugin):
             if sub_t:
                 stv = TextView(context)
                 stv.setText(sub_t)
-                stv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5 + pal["fd"])
+                self._typo(stv, "row_sub", pal["fd"])
                 stv.setTextColor(pal["sub"])
                 stv.setMaxLines(2)
                 stv.setEllipsize(TextUtils.TruncateAt.END)
                 col.addView(stv, LinearLayout.LayoutParams(-1, -2))
             item.addView(col, LinearLayout.LayoutParams(0, -2, 1.0))
 
-            chev = TextView(context)
-            chev.setText("›")
-            chev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.0)
-            chev.setTextColor(pal["sub"])
-            chev.setPadding(AndroidUtilities.dp(6), 0, 0, 0)
-            item.addView(chev, LinearLayout.LayoutParams(-2, -2))
+            chev_dr = self._tg_drawable(context, ("msg_arrowright", "arrow_more"), pal["sub"])
+            if chev_dr is not None:
+                chev = ImageView(context)
+                chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE)
+                chev.setImageDrawable(chev_dr)
+                item.addView(chev, LinearLayout.LayoutParams(AndroidUtilities.dp(18), AndroidUtilities.dp(18)))
+            else:
+                chev = TextView(context)
+                chev.setText("›")
+                chev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.0)
+                chev.setTextColor(pal["sub"])
+                chev.setPadding(AndroidUtilities.dp(6), 0, 0, 0)
+                item.addView(chev, LinearLayout.LayoutParams(-2, -2))
             card.addView(item, LinearLayout.LayoutParams(-1, -2))
         return card
 
@@ -11413,33 +11601,24 @@ class PixelAiPlugin(BasePlugin):
         return proxy
 
     def _make_button(self, context, label, fn, accent=False, small=False, wrap=False):
-        """Нативная кнопка Telegram Android: 10dp радиус, >=46dp зона тапа, чёткая иерархия без рамок."""
+        """Нативная кнопка Telegram Android: 10dp концентрический радиус, Roboto Medium, ripple-отклик."""
         pal = self._ui_palette()
         btn = TextView(context)
         btn.setText(label)
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, (14.5 + pal["fd"]) if not small else 14.5)
-        bg = GradientDrawable()
-        bg.setCornerRadius(float(AndroidUtilities.dp(18 if small else 10)))
-        if accent:
-            btn.setTextColor(as_java_color(0xFFFFFFFF))
-            bg.setColor(pal["accent"])
-            try:
-                btn.setTypeface(AndroidUtilities.bold())
-            except Exception:
-                pass
-        else:
-            btn.setTextColor(pal["text"] if wrap else pal["accent"])
-            bg.setColor(pal["surface_alt"])
+        self._typo(btn, "chip" if small else "button", pal["fd"])
+        rad = 14 if small else 10
+        bg_col = pal["accent"] if accent else pal["surface_alt"]
+        btn.setTextColor(as_java_color(0xFFFFFFFF) if accent else (pal["text"] if wrap else pal["accent"]))
+        rip = self._ripple_selector(bg_col, rad)
+        btn.setBackground(rip if rip is not None else self._round_bg(bg_col, rad))
         btn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL if wrap else Gravity.CENTER)
-        btn.setBackground(bg)
         if not small:
             btn.setMinimumHeight(AndroidUtilities.dp(46))
-        pad_x = AndroidUtilities.dp(16 if not small else 0)
-        pad_y = AndroidUtilities.dp(11 if not small else 0)
+        pad_x = AndroidUtilities.dp(16 if not small else 12)
+        pad_y = AndroidUtilities.dp(11 if not small else 7)
         btn.setPadding(pad_x, pad_y, pad_x, pad_y)
         btn.setMaxLines(3 if wrap else 2)
         btn.setEllipsize(TextUtils.TruncateAt.END)
-        btn.setLineSpacing(0.0, 1.15)
         btn.setClickable(True)
         btn.setOnClickListener(self._keep_listener(ClickProxy(lambda v: (
             self._anim_tap_bounce(v), self._try("кнопка " + label, fn)))))
@@ -11501,25 +11680,20 @@ class PixelAiPlugin(BasePlugin):
         self._attach_sheet_drag(top_bar, root, card, self._close_panel)
         head = TextView(activity)
         head.setText(title)
-        head.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19.0 + pal["fd"])
+        self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
-        try:
-            head.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
         self._attach_sheet_drag(head, root, card, self._close_panel)
         top_bar.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
-        top_bar.addView(self._nav_icon_btn(activity, "✕", self._close_panel, 36, color=pal["sub"]),
-                        LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(36)))
+        top_bar.addView(self._nav_icon_btn(activity, "✕", self._close_panel, 40, color=pal["sub"], icon=("msg_close", "ic_close_white")),
+                        LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)))
         card.addView(top_bar, LinearLayout.LayoutParams(-1, -2))
 
         scroll = ScrollView(activity)
         self._try("panel scroll bar", scroll.setVerticalScrollBarEnabled, False)
         text = TextView(activity)
         text.setText(str(body))
-        text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5 + pal["fd"])
+        self._typo(text, "body", pal["fd"])
         text.setTextColor(pal["text"])
-        text.setLineSpacing(0.0, 1.24)
         text.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(6))
         text.setTextIsSelectable(True)
         scroll.addView(text, FrameLayout.LayoutParams(-1, -2))
@@ -11581,28 +11755,33 @@ class PixelAiPlugin(BasePlugin):
         card.setPadding(pad, 0, pad, AndroidUtilities.dp(16) if glass else (bot_safe + AndroidUtilities.dp(16)))
         hbar, hlp = self._sheet_handle(activity, root=root, card=card, on_dismiss=self._close_input)
         card.addView(hbar, hlp)
+        hrow = LinearLayout(activity)
+        hrow.setOrientation(LinearLayout.HORIZONTAL)
+        hrow.setGravity(Gravity.CENTER_VERTICAL)
         head = TextView(activity)
         head.setText(title)
-        head.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.0 + pal["fd"])
+        self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
-        try:
-            head.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
-        card.addView(head, LinearLayout.LayoutParams(-1, -2))
+        hlp2 = LinearLayout.LayoutParams(0, -2, 1.0)
+        hlp2.rightMargin = AndroidUtilities.dp(8)
+        hrow.addView(head, hlp2)
+        hrow.addView(self._nav_icon_btn(activity, "✕", self._close_input,
+                                        size_dp=38, bg=0, fg=pal["sub"],
+                                        icon=("msg_close", "ic_close_white"), icon_dp=20))
+        card.addView(hrow, LinearLayout.LayoutParams(-1, -2))
         boxes = []
         for field in fields:
             hint = TextView(activity)
             hint.setText(field.get("hint", ""))
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5 + pal["fd"])
+            self._typo(hint, "row_sub", pal["fd"])
             hint.setTextColor(pal["sub"])
             lp = LinearLayout.LayoutParams(-1, -2)
             lp.topMargin = AndroidUtilities.dp(12)
-            lp.bottomMargin = AndroidUtilities.dp(4)
+            lp.bottomMargin = AndroidUtilities.dp(5)
             card.addView(hint, lp)
             box = EditText(activity)
             box.setText(str(field.get("value", "") or ""))
-            box.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0 + pal["fd"])
+            self._typo(box, "body", pal["fd"])
             box.setTextColor(pal["text"])
             box.setHintTextColor(pal["sub"])
             box.setHint(field.get("placeholder", ""))
@@ -11617,11 +11796,11 @@ class PixelAiPlugin(BasePlugin):
                 box.setInputType(1)
                 box.setSingleLine(True)
             bg = GradientDrawable()
-            bg.setCornerRadius(float(AndroidUtilities.dp(10)))
+            bg.setCornerRadius(float(AndroidUtilities.dp(12)))
             bg.setColor(pal["surface_alt"])
             box.setBackground(bg)
-            box.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10),
-                           AndroidUtilities.dp(12), AndroidUtilities.dp(10))
+            box.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11),
+                           AndroidUtilities.dp(14), AndroidUtilities.dp(11))
             card.addView(box, LinearLayout.LayoutParams(-1, -2))
             boxes.append((field["key"], box, bool(field.get("preserve_empty", False))))
 
@@ -11640,12 +11819,19 @@ class PixelAiPlugin(BasePlugin):
             except Exception as e:
                 log("[%s] input callback error: %s" % (__id__, e))
 
-        card.addView(self._make_button(activity, "Сохранить", save, accent=True), LinearLayout.LayoutParams(-1, -2))
-        card.addView(self._make_button(activity, "Отмена", self._close_input), LinearLayout.LayoutParams(-1, -2))
+        s_lp = LinearLayout.LayoutParams(-1, -2)
+        s_lp.topMargin = AndroidUtilities.dp(14)
+        card.addView(self._make_button(activity, "Сохранить", save, accent=True), s_lp)
+        c_lp = LinearLayout.LayoutParams(-1, -2)
+        c_lp.topMargin = AndroidUtilities.dp(8)
+        card.addView(self._make_button(activity, "Отмена", self._close_input), c_lp)
         lp = FrameLayout.LayoutParams(-1, -2)
-        lp.gravity = Gravity.CENTER
-        margin = AndroidUtilities.dp(16)
-        lp.setMargins(margin, margin, margin, margin)
+        lp.gravity = Gravity.BOTTOM
+        if glass:
+            margin = AndroidUtilities.dp(12)
+            lp.setMargins(margin, top_safe + AndroidUtilities.dp(24), margin, bot_safe + AndroidUtilities.dp(10))
+        else:
+            lp.setMargins(0, top_safe + AndroidUtilities.dp(24), 0, 0)
         root.addView(card, lp)
         activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
         self._input_panel = root
@@ -12085,48 +12271,60 @@ class PixelAiPlugin(BasePlugin):
                 self._editor["title"].setText("Редактор • " + lang.upper())
             return
         self._close_panel()
+        pal = self._ui_palette()
+        top_safe, bot_safe, _sw, _sh = self._safe_insets(activity)
         root = self._overlay_root(activity)
         card = LinearLayout(activity)
         card.setOrientation(LinearLayout.VERTICAL)
-        card.setBackground(self._card_bg(12))
-        pad = AndroidUtilities.dp(10)
-        card.setPadding(pad, pad, pad, pad)
+        card.setBackgroundColor(pal["sheet"])
+        pad = AndroidUtilities.dp(12)
+        card.setPadding(pad, top_safe + AndroidUtilities.dp(6), pad, bot_safe + AndroidUtilities.dp(10))
 
         top = LinearLayout(activity)
         top.setOrientation(LinearLayout.HORIZONTAL)
+        top.setGravity(Gravity.CENTER_VERTICAL)
         title = TextView(activity)
-        title.setText("Редактор • " + lang.upper())
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0)
-        title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
+        title.setText("Редактор  " + lang.upper())
+        self._typo(title, "bar_title", pal["fd"])
+        title.setTextColor(pal["text"])
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1.0))
-        top.addView(self._make_button(activity, "✕", self._close_editor), LinearLayout.LayoutParams(-2, -2))
+        top.addView(self._nav_icon_btn(activity, "✕", self._close_editor, 40, color=pal["sub"], icon=("msg_close", "ic_close_white")),
+                    LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)))
         card.addView(top, LinearLayout.LayoutParams(-1, -2))
 
+        bar_scroll = HorizontalScrollView(activity)
+        bar_scroll.setHorizontalScrollBarEnabled(False)
         bar = LinearLayout(activity)
         bar.setOrientation(LinearLayout.HORIZONTAL)
-        for label, fn in (("✓ Проверить", self._editor_run), ("🐍", lambda: self._editor_lang("python")),
-                          ("🌐", lambda: self._editor_lang("html")), ("💾", self._editor_save),
-                          ("📂", self._editor_load_menu), ("🤖", self._editor_ai),
-                          ("🧹", lambda: self._editor["edit"].setText(""))):
-            btn = self._make_button(activity, label, fn)
+        for idx_b, (label, fn) in enumerate((
+            ("Запустить", self._editor_run),
+            ("Python", lambda: self._editor_lang("python")),
+            ("HTML", lambda: self._editor_lang("html")),
+            ("Сохранить", self._editor_save),
+            ("Открыть", self._editor_load_menu),
+            ("Проверить AI", self._editor_ai),
+            ("Очистить", lambda: self._editor["edit"].setText("")),
+        )):
+            btn = self._make_button(activity, label, fn, accent=(idx_b == 0), small=True)
             lp = LinearLayout.LayoutParams(-2, -2)
-            lp.rightMargin = AndroidUtilities.dp(4)
+            lp.rightMargin = AndroidUtilities.dp(6)
             bar.addView(btn, lp)
-        card.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        bar_scroll.addView(bar, FrameLayout.LayoutParams(-2, -2))
+        bs_lp = LinearLayout.LayoutParams(-1, -2)
+        bs_lp.topMargin = AndroidUtilities.dp(8)
+        bs_lp.bottomMargin = AndroidUtilities.dp(8)
+        card.addView(bar_scroll, bs_lp)
 
         edit = EditText(activity)
         edit.setInputType(1 | 0x00020000 | 0x00080000)
         edit.setGravity(Gravity.TOP | Gravity.LEFT)
-        edit.setTypeface(Typeface.MONOSPACE)
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.0)
-        edit.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
-        edit.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText))
+        self._typo(edit, "code", 0.0)
+        edit.setTextColor(pal["text"])
+        edit.setHintTextColor(pal["sub"])
         edit.setHint("print('привет')" if lang == "python" else "<html>…</html>")
         edit.setHorizontallyScrolling(True)
-        bg = GradientDrawable()
-        bg.setCornerRadius(float(AndroidUtilities.dp(8)))
-        bg.setColor(Theme.getColor(Theme.key_windowBackgroundGray))
-        edit.setBackground(bg)
+        code_bg = as_java_color(0xFF0E131B if pal["dark"] else 0xFFF1F4F8)
+        edit.setBackground(self._round_bg(code_bg, 10, pal["divider"]))
         edit.setPadding(pad, pad, pad, pad)
         default_code = code if code is not None else self._load_slot(lang)
         edit.setText(default_code or "")
@@ -12138,18 +12336,15 @@ class PixelAiPlugin(BasePlugin):
 
         out_scroll = ScrollView(activity)
         out = TextView(activity)
-        out.setTypeface(Typeface.MONOSPACE)
-        out.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.0)
-        out.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
+        self._typo(out, "code", 0.0)
+        out.setTextColor(pal["sub"])
         out.setTextIsSelectable(True)
+        out.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(4))
         out.setText("Вывод появится здесь.")
         out_scroll.addView(out, FrameLayout.LayoutParams(-1, -2))
-        card.addView(out_scroll, LinearLayout.LayoutParams(-1, int(self._dp(130))))
+        card.addView(out_scroll, LinearLayout.LayoutParams(-1, int(self._dp(120))))
 
-        lp = FrameLayout.LayoutParams(-1, -1)
-        margin = AndroidUtilities.dp(8)
-        lp.setMargins(margin, margin + AndroidUtilities.dp(24), margin, margin + AndroidUtilities.dp(24))
-        root.addView(card, lp)
+        root.addView(card, FrameLayout.LayoutParams(-1, -1))
         activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
         self._editor = {"root": root, "edit": edit, "out": out, "preview": preview,
                         "lang": lang, "title": title}
@@ -15026,14 +15221,15 @@ class PixelAiPlugin(BasePlugin):
         """Спокойные тональные чипы в духе Telegram: акцентная кнопка одна — отправка, чипы не кричат."""
         pal = self._ui_palette()
         view.setText(text)
+        self._typo(view, "chip", 0.0)
         view.setTextColor(pal["accent"] if selected else pal["sub"])
         try:
-            view.setTypeface(AndroidUtilities.bold() if selected else Typeface.DEFAULT)
+            view.setTypeface(self._font("medium" if selected else "regular"))
         except Exception:
             pass
-        view.setBackground(self._round_bg(
-            pal["accent_soft"] if selected else pal["surface_alt"], 14,
-            None))
+        bg_c = pal["accent_soft"] if selected else pal["surface_alt"]
+        rip = self._ripple_selector(bg_c, 14)
+        view.setBackground(rip if rip is not None else self._round_bg(bg_c, 14, None))
 
     def _chat_chips_refresh(self):
         """Чипы обновляются на месте — без пересборки экрана."""
@@ -15244,24 +15440,28 @@ class PixelAiPlugin(BasePlugin):
                 code = part.split("```")[0].rstrip("\n")
                 rest = part.split("```", 1)[1] if "```" in part else ""
             if code:
+                pal = self._ui_palette()
                 code_box = LinearLayout(ctx)
                 code_box.setOrientation(LinearLayout.VERTICAL)
-                code_box.setBackground(self._round_bg(as_java_color(0xFF14171F), 12,
-                                                      as_java_color(0x22FFFFFF)))
+                code_bg = as_java_color(0xFF0E131B if pal["dark"] else 0xFFF1F4F8)
+                code_box.setBackground(self._round_bg(code_bg, 10, pal["divider"]))
                 code_bar = LinearLayout(ctx)
                 code_bar.setOrientation(LinearLayout.HORIZONTAL)
                 code_bar.setGravity(Gravity.CENTER_VERTICAL)
-                code_bar.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4),
-                                    AndroidUtilities.dp(8), AndroidUtilities.dp(4))
-                clbl = self._text_block(ctx, "Код", as_java_color(0xFF8C929F), 11.0)
+                code_bar.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6),
+                                    AndroidUtilities.dp(10), AndroidUtilities.dp(4))
+                clbl = self._text_block(ctx, "Код", pal["sub"], 11.5)
+                self._typo(clbl, "time", 0.0)
                 code_bar.addView(clbl, LinearLayout.LayoutParams(0, -2, 1.0))
-                ccopy = self._text_block(ctx, "📋 Копировать", as_java_color(0xFF5CE1FF), 11.0)
+                ccopy = self._text_block(ctx, "Копировать", pal["accent"], 12.0)
+                self._typo(ccopy, "chip", 0.0)
                 ccopy.setClickable(True)
                 ccopy.setOnClickListener(self._keep_listener(
                     ClickProxy(lambda _v, c=code: self._copy_text(c)), "render"))
                 code_bar.addView(ccopy, LinearLayout.LayoutParams(-2, -2))
                 code_box.addView(code_bar, LinearLayout.LayoutParams(-1, -2))
-                block = self._text_block(ctx, code + "\n", as_java_color(0xFFE2E8F0), 12.5, mono=True)
+                block = self._text_block(ctx, code + "\n", pal["text"], 12.5, mono=True)
+                self._typo(block, "code", 0.0)
                 if max_w:
                     block.setMaxWidth(max_w)
                 block.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(2),
@@ -15315,6 +15515,7 @@ class PixelAiPlugin(BasePlugin):
                         if s_ln.startswith(("- ", "* ")):
                             s_ln = "• " + s_ln[2:]
                         tv = self._styled_block(ctx, s_ln, color, 15.0 + pal["fd"])
+                        self._typo(tv, "body", pal["fd"])
                         if max_w:
                             tv.setMaxWidth(max_w)
                         box.addView(tv, LinearLayout.LayoutParams(-2, -2))
@@ -15424,7 +15625,8 @@ class PixelAiPlugin(BasePlugin):
             time_col = pal.get("bubble_out_time", as_java_color(0xCCFFFFFF)) if owner else pal.get("bubble_in_time", pal["sub"])
             stamp = self._text_block(ctx, time.strftime("%H:%M", time.localtime(entry.get("t", 0)))
                                      + ("  файл" if entry.get("code") else ""),
-                                     time_col, 10.5)
+                                     time_col, 11.0)
+            self._typo(stamp, "time", 0.0)
             stamp.setGravity(Gravity.RIGHT)
             foot.addView(stamp, LinearLayout.LayoutParams(0, -2, 1.0))
             bubble.addView(foot, flp)
@@ -15635,7 +15837,7 @@ class PixelAiPlugin(BasePlugin):
                               "Сейчас: %s • %s" % (AI_PROVIDERS[cur_p], self._ai_model()))
 
     def _send_btn_refresh(self):
-        """Переключает круглую кнопку справа между «↑» (отправка) и «■» (отмена ответа)."""
+        """Переключает круглую кнопку справа между самолётиком Telegram (отправка) и стоп-иконкой (отмена)."""
         widgets = self._chat_widgets
         if not widgets or not widgets.get("send"):
             return
@@ -15645,13 +15847,15 @@ class PixelAiPlugin(BasePlugin):
         try:
             bg = GradientDrawable()
             bg.setShape(GradientDrawable.OVAL)
-            if busy:
-                btn.setText("■")
-                bg.setColor(as_java_color(0xFFE53935))
-            else:
-                btn.setText("↑")
-                bg.setColor(pal["accent"])
+            bg.setColor(as_java_color(0xFFE53935) if busy else pal["accent"])
             btn.setBackground(bg)
+            if isinstance(btn, ImageView):
+                names = ("msg_close", "msg_block") if busy else ("msg_send", "ic_send")
+                dr = self._tg_drawable(btn.getContext(), names, as_java_color(0xFFFFFFFF))
+                if dr is not None:
+                    btn.setImageDrawable(dr)
+            else:
+                btn.setText("■" if busy else "↑")
         except Exception:
             pass
 
@@ -15966,10 +16170,10 @@ class PixelAiPlugin(BasePlugin):
         else:
             top.setOnTouchListener(self._keep_listener(chat_drag, "chat"))
 
-        top.addView(self._nav_icon_btn(activity, "←", self._close_mini_chat, 40),
-                    LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)))
+        top.addView(self._nav_icon_btn(activity, "←", self._close_mini_chat, 44, icon=("ic_ab_back", "msg_arrow_back")),
+                    LinearLayout.LayoutParams(AndroidUtilities.dp(44), AndroidUtilities.dp(44)))
 
-        # Блок аватара и имени: занимает всю ширину, имя больше никогда не режется до «Cod...»
+        # Блок аватара и имени: занимает всю ширину, типографика ActionBar Telegram (Roboto Medium 18sp)
         identity = LinearLayout(activity)
         identity.setOrientation(LinearLayout.HORIZONTAL)
         identity.setGravity(Gravity.CENTER_VERTICAL)
@@ -15977,7 +16181,7 @@ class PixelAiPlugin(BasePlugin):
                             AndroidUtilities.dp(6), AndroidUtilities.dp(2))
         face = None
         try:
-            face, face_lp = self._face(activity, 36)
+            face, face_lp = self._face(activity, 38)
             face_lp.rightMargin = AndroidUtilities.dp(10)
             identity.addView(face, face_lp)
         except Exception as e:
@@ -15988,17 +16192,13 @@ class PixelAiPlugin(BasePlugin):
         title_box.setOrientation(LinearLayout.VERTICAL)
         title_box.setGravity(Gravity.LEFT)
         title = TextView(activity)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.5 + pal["fd"])
+        self._typo(title, "bar_title", pal["fd"])
         title.setTextColor(pal["header_text"])
         title.setSingleLine(True)
         title.setEllipsize(TextUtils.TruncateAt.END)
-        try:
-            title.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
         title_box.addView(title, LinearLayout.LayoutParams(-1, -2))
         subtitle = TextView(activity)
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.0 + pal["fd"])
+        self._typo(subtitle, "bar_sub", pal["fd"])
         subtitle.setTextColor(pal["header_sub"])
         subtitle.setSingleLine(True)
         subtitle.setEllipsize(TextUtils.TruncateAt.END)
@@ -16009,15 +16209,16 @@ class PixelAiPlugin(BasePlugin):
             ClickProxy(lambda _v: self._show_quick_model_switcher()), "chat"))
         top.addView(identity, LinearLayout.LayoutParams(0, -2, 1.0))
 
-        # Всего 3 чистые нативные кнопки справа: окно/полный экран, новый чат, меню (⋮)
+        # 3 нативные векторные кнопки справа (42dp tap target): окно/полный экран, новый чат, меню (⋮)
         top.addView(self._nav_icon_btn(
             activity, "❐" if full else "⛶",
-            (self._open_mini_chat if full else self._open_full_chat), 38),
-            LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
-        top.addView(self._nav_icon_btn(activity, "✎", self._chat_new, 38),
-                    LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
-        top.addView(self._nav_icon_btn(activity, "⋮", self._chat_menu_open, 38),
-                    LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
+            (self._open_mini_chat if full else self._open_full_chat), 42,
+            icon=("msg_mini_customize", "msg_openin", "msg_pip") if not full else ("msg_pip", "msg_view_file")),
+            LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42)))
+        top.addView(self._nav_icon_btn(activity, "✎", self._chat_new, 42, icon=("msg_edit", "floating_pencil")),
+                    LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42)))
+        top.addView(self._nav_icon_btn(activity, "⋮", self._chat_menu_open, 42, icon=("ic_ab_other", "msg_more")),
+                    LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42)))
         header_wrap.addView(top, LinearLayout.LayoutParams(-1, -2))
 
         hdiv = View(activity)
@@ -16101,20 +16302,20 @@ class PixelAiPlugin(BasePlugin):
         input_row.setOrientation(LinearLayout.HORIZONTAL)
         input_row.setGravity(Gravity.BOTTOM)
 
-        plus_btn = self._nav_icon_btn(activity, "+", self._chat_attach_menu, 38, color=pal["sub"])
-        plp = LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38))
+        plus_btn = self._nav_icon_btn(activity, "+", self._chat_attach_menu, 42, color=pal["sub"], icon=("msg_attach", "input_attach"))
+        plp = LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42))
         plp.rightMargin = AndroidUtilities.dp(2)
         input_row.addView(plus_btn, plp)
 
         edit = EditText(activity)
         edit.setHint("Сообщение")
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5 + pal["fd"])
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.0 + pal["fd"])
         edit.setInputType(1 | 0x00020000 | 0x00080000)
         edit.setMaxLines(5)
         edit.setMinLines(1)
         edit.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT)
-        edit.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(8),
-                        AndroidUtilities.dp(6), AndroidUtilities.dp(8))
+        edit.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(9),
+                        AndroidUtilities.dp(6), AndroidUtilities.dp(9))
         edit.setTextColor(pal["text"])
         edit.setHintTextColor(pal["sub"])
         edit.setBackgroundColor(as_java_color(0x00000000))
@@ -16123,8 +16324,8 @@ class PixelAiPlugin(BasePlugin):
         send = self._nav_icon_btn(
             activity, "↑",
             lambda: self._ai_cancel() if (getattr(self, "_ai_busy", False) or getattr(self, "_typing_on", False)) else self._do_send(),
-            38, accent=True)
-        slp = LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38))
+            40, accent=True, icon=("msg_send", "ic_send"), nudge_x_dp=1)
+        slp = LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40))
         slp.leftMargin = AndroidUtilities.dp(6)
         input_row.addView(send, slp)
 
@@ -16905,60 +17106,64 @@ class PixelAiPlugin(BasePlugin):
         self._models_on_pick = on_pick
         self._models_title = title_text
         self._live_models = []
+        pal = self._ui_palette()
+        glass = bool(pal.get("glass"))
+        top_safe, bot_safe, _sw, sh = self._safe_insets(activity)
         root = self._overlay_root(activity, on_dismiss=self._close_models_panel)
         card = LinearLayout(activity)
         card.setOrientation(LinearLayout.VERTICAL)
         card.setClickable(True)
-        card.setBackground(self._card_bg(14))
-        pad = AndroidUtilities.dp(12)
-        card.setPadding(pad, 0, pad, pad)
+        card.setBackground(self._sheet_bg(floating=glass))
+        try:
+            card.setElevation(float(AndroidUtilities.dp(12)))
+        except Exception:
+            pass
+        pad = AndroidUtilities.dp(16)
+        card.setPadding(pad, 0, pad, AndroidUtilities.dp(14) if glass else (bot_safe + AndroidUtilities.dp(14)))
         hbar, hlp = self._sheet_handle(activity, root=root, card=card, on_dismiss=self._close_models_panel, slot="models")
         card.addView(hbar, hlp)
 
         head = LinearLayout(activity)
         head.setOrientation(LinearLayout.HORIZONTAL)
+        head.setGravity(Gravity.CENTER_VERTICAL)
         self._attach_sheet_drag(head, root, card, self._close_models_panel, slot="models")
         title = TextView(activity)
         title.setText(title_text)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.0)
-        title.setTextColor(self._col("key_windowBackgroundWhiteBlackText", 0xFF111111))
-        try:
-            title.setTypeface(AndroidUtilities.bold())
-        except Exception:
-            pass
+        self._typo(title, "sheet_title", pal["fd"])
+        title.setTextColor(pal["text"])
         self._attach_sheet_drag(title, root, card, self._close_models_panel, slot="models")
         head.addView(title, LinearLayout.LayoutParams(0, -2, 1.0))
-        head.addView(self._make_button(activity, "✕", self._close_models_panel),
-                     LinearLayout.LayoutParams(-2, -2))
+        head.addView(self._nav_icon_btn(activity, "✕", self._close_models_panel, 40, color=pal["sub"], icon=("msg_close", "ic_close_white")),
+                     LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)))
         card.addView(head, LinearLayout.LayoutParams(-1, -2))
 
         hint = TextView(activity)
         hint.setText("Провайдер: %s" % AI_PROVIDERS[self._provider()])
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.0)
-        hint.setTextColor(self._col("key_windowBackgroundWhiteGrayText", 0xFF888888))
+        self._typo(hint, "row_sub", pal["fd"])
+        hint.setTextColor(pal["sub"])
         card.addView(hint, LinearLayout.LayoutParams(-1, -2))
 
         search_row = LinearLayout(activity)
         search_row.setOrientation(LinearLayout.HORIZONTAL)
+        search_row.setGravity(Gravity.CENTER_VERTICAL)
+        search_row.setBackground(self._round_bg(pal["surface_alt"], 12))
+        search_row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(3), AndroidUtilities.dp(4), AndroidUtilities.dp(3))
         search = EditText(activity)
         search.setHint("Поиск: claude, deepseek, gemini, qwen, free…")
         search.setText(str(query or ""))
-        search.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.0)
-        search.setTextColor(self._col("key_windowBackgroundWhiteBlackText", 0xFF111111))
-        search.setHintTextColor(self._col("key_windowBackgroundWhiteHintText", 0xFF999999))
+        search.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0 + pal["fd"])
+        search.setTextColor(pal["text"])
+        search.setHintTextColor(pal["sub"])
         search.setInputType(1)
         search.setSingleLine(True)
-        search.setBackground(self._round_bg(self._col("key_windowBackgroundGray", 0xFFF0F0F0), 10))
-        search.setPadding(pad, pad // 2, pad, pad // 2)
+        search.setBackground(None)
         search_row.addView(search, LinearLayout.LayoutParams(0, -2, 1.0))
-        s_lp = LinearLayout.LayoutParams(-2, -2)
-        s_lp.leftMargin = AndroidUtilities.dp(6)
-        search_row.addView(self._make_button(activity, "Найти", lambda: self._models_apply_search(), accent=True), s_lp)
+        search_row.addView(self._nav_icon_btn(activity, "→", lambda: self._models_apply_search(), 38, accent=True, icon=("msg_search", "ic_ab_search")),
+                           LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
         sr_lp = LinearLayout.LayoutParams(-1, -2)
-        sr_lp.topMargin = AndroidUtilities.dp(6)
+        sr_lp.topMargin = AndroidUtilities.dp(10)
         card.addView(search_row, sr_lp)
 
-        # горизонтальная лента фильтров и сортировки
         filt_scroll = HorizontalScrollView(activity)
         filt_scroll.setHorizontalScrollBarEnabled(False)
         filt_row = LinearLayout(activity)
@@ -16969,36 +17174,39 @@ class PixelAiPlugin(BasePlugin):
         for fkey, flabel in (
             ("all", "Все"),
             ("free", "Бесплатные"),
-            ("reasoning", "🧠 Reasoning"),
-            ("tools", "🛠 Tools"),
+            ("reasoning", "Рассуждения"),
+            ("tools", "Инструменты"),
         ):
             btn = self._make_button(activity, flabel, lambda k=fkey: self._models_set_filter(k, search),
                                     accent=(cur_f == fkey), small=True)
             flp = LinearLayout.LayoutParams(-2, -2)
             flp.rightMargin = AndroidUtilities.dp(6)
             filt_row.addView(btn, flp)
-        sort_labels = {"free": "⇅ Бесплатные", "ctx": "⇅ Контекст", "name": "⇅ A–Z"}
+        sort_labels = {"free": "Сорт: бесплатные", "ctx": "Сорт: контекст", "name": "Сорт: A–Z"}
         cur_s = getattr(self, "_models_sort", "free")
-        sbtn = self._make_button(activity, sort_labels.get(cur_s, "⇅ Сорт"),
+        sbtn = self._make_button(activity, sort_labels.get(cur_s, "Сортировка"),
                                  lambda: self._models_cycle_sort(search), small=True)
         filt_row.addView(sbtn, LinearLayout.LayoutParams(-2, -2))
         filt_scroll.addView(filt_row, FrameLayout.LayoutParams(-2, -2))
         ft_lp = LinearLayout.LayoutParams(-1, -2)
-        ft_lp.topMargin = AndroidUtilities.dp(6)
+        ft_lp.topMargin = AndroidUtilities.dp(8)
         card.addView(filt_scroll, ft_lp)
 
         status = TextView(activity)
-        status.setText("Загружаю полный список моделей…")
-        status.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.0)
-        status.setTextColor(self._col("key_windowBackgroundWhiteGrayText", 0xFF888888))
-        card.addView(status, LinearLayout.LayoutParams(-1, -2))
+        status.setText("Загружаю список моделей…")
+        self._typo(status, "time", 0.0)
+        status.setTextColor(pal["sub"])
+        st_lp = LinearLayout.LayoutParams(-1, -2)
+        st_lp.topMargin = AndroidUtilities.dp(8)
+        st_lp.bottomMargin = AndroidUtilities.dp(4)
+        card.addView(status, st_lp)
 
         scroll = ScrollView(activity)
+        self._try("models scroll bar", scroll.setVerticalScrollBarEnabled, False)
         list_box = LinearLayout(activity)
         list_box.setOrientation(LinearLayout.VERTICAL)
         scroll.addView(list_box, FrameLayout.LayoutParams(-1, -2))
-        decor_h = int(activity.getWindow().getDecorView().getHeight() or 0) or AndroidUtilities.dp(640)
-        height = int(min(self._dp(440), max(self._dp(200), decor_h * 0.55)))
+        height = int(min(self._dp(440), max(self._dp(200), (sh - top_safe - bot_safe) * 0.52)))
         card.addView(scroll, LinearLayout.LayoutParams(-1, height))
 
         def refresh_button():
@@ -17009,18 +17217,21 @@ class PixelAiPlugin(BasePlugin):
         actions.setOrientation(LinearLayout.HORIZONTAL)
         btn_ref = self._make_button(activity, "Обновить список", refresh_button, accent=True)
         lp_r = LinearLayout.LayoutParams(0, -2, 1.0)
-        lp_r.rightMargin = AndroidUtilities.dp(4)
+        lp_r.rightMargin = AndroidUtilities.dp(8)
         actions.addView(btn_ref, lp_r)
         btn_cls = self._make_button(activity, "Закрыть", self._close_models_panel)
         actions.addView(btn_cls, LinearLayout.LayoutParams(0, -2, 1.0))
         a_lp = LinearLayout.LayoutParams(-1, -2)
-        a_lp.topMargin = AndroidUtilities.dp(6)
+        a_lp.topMargin = AndroidUtilities.dp(10)
         card.addView(actions, a_lp)
 
         lp = FrameLayout.LayoutParams(-1, -2)
-        lp.gravity = Gravity.CENTER
-        margin = AndroidUtilities.dp(12)
-        lp.setMargins(margin, margin, margin, margin)
+        lp.gravity = Gravity.BOTTOM
+        if glass:
+            margin = AndroidUtilities.dp(12)
+            lp.setMargins(margin, top_safe + margin, margin, bot_safe + AndroidUtilities.dp(10))
+        else:
+            lp.setMargins(0, top_safe + AndroidUtilities.dp(24), 0, 0)
         root.addView(card, lp)
         activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
         self._models_panel = root

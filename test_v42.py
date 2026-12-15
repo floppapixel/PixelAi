@@ -237,8 +237,8 @@ def test_runtime():
     assert ns["__id__"] == "pixel_ai_pet", ns["__id__"]
     assert ns["__version__"] == "0.1", ns["__version__"]
     assert ns["__author__"] == "@pixelfloppa", ns["__author__"]
-    assert ns["__min_version__"] == "12.10.6", ns["__min_version__"]
-    assert ns["__app_version__"] == ">=12.10.6", ns["__app_version__"]
+    assert ns["__min_version__"] == "13.1.1", ns["__min_version__"]
+    assert ns["__app_version__"] == ">=13.1.1", ns["__app_version__"]
     assert "clawd_poop" not in ns["__icon__"], ns["__icon__"]
     desc = ns["__description__"]
     assert "0.1" in desc and "standalone" in desc, desc

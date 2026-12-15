@@ -1,6 +1,6 @@
 # PixelAi — Pixel Companion & AI Agent for exteraGram
 
-**Version:** `0.1` · **Author:** [@pixelfloppa](https://t.me/pixelfloppa) · **Min exteraGram:** `12.10.6+`
+**Version:** `0.1` · **Author:** [@pixelfloppa](https://t.me/pixelfloppa) · **Min exteraGram:** `13.1.1+`
 
 Пиксельный компаньон-тамагочи и полноценный AI-агент прямо поверх Telegram (exteraGram / AyuGram). Работает как полностью **оффлайн без API-ключа**, так и с облачными или локальными AI-моделями.
 
@@ -27,7 +27,7 @@ A standalone pixel companion & AI agent for exteraGram / AyuGram. Works **100% o
 ## Установка / Installation
 
 1. Скачай файл [`pixel_ai_pet.plugin`](pixel_ai_pet.plugin).
-2. Отправь его себе в Избранное в **exteraGram** (версия `12.10.6` или выше) и нажми **Установить плагин**.
+2. Отправь его себе в Избранное в **exteraGram** (версия `13.1.1` или выше) и нажми **Установить плагин**.
 3. Открой чат с питомцем через кнопку внизу чата или тройной тап по питомцу.
 
 ---

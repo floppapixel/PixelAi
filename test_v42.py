@@ -1522,7 +1522,28 @@ def test_runtime():
         assert p_opt._sandbox_limit_bytes() == 0 and p_opt._sandbox_limit_label() == "безлимит"
         ok_unlim = p_opt._tool_write_file({"name": "big.txt", "content": "b" * 400})
         assert "ок" in ok_unlim, ok_unlim
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Photo Picker+Google Photos, Unlimited Accessories+Layers, AI Skills & unified perms verified")
+        # 33p. Online & typing privacy gates (default OFF), tour Step 5, zero mojibake, and live Settings Search
+        assert "perm_online_status" in ns["SANDBOX_CFG_KEYS"] and "perm_typing_read" in ns["SANDBOX_CFG_KEYS"]
+        assert p_opt._cfg.get("perm_online_status", False) is False
+        assert p_opt._cfg.get("perm_typing_read", False) is False
+        tour_s5_title, tour_s5_txt, tour_s5_rows = p_opt._tour_steps()[4]
+        assert "Статус онлайна" in tour_s5_txt and "Поле ввода" in tour_s5_txt
+        assert any("Статус онлайна" in r[0] for r in tour_s5_rows)
+        assert any("поля ввода" in r[0] for r in tour_s5_rows)
+        # Verify zero mojibake in plugin file
+        src_full = open(PLUGIN_PATH, "r", encoding="utf-8").read()
+        assert "Р\u00a0В" not in src_full and "РЎР" not in src_full
+        # Settings search catalog & matching
+        cat_all = p_opt._search_settings("")
+        assert len(cat_all) >= 35
+        assert any("Blur" in it[0] for it in p_opt._search_settings("блюр"))
+        assert any("папки агента" in it[0].lower() for it in p_opt._search_settings("папка"))
+        assert any("онлайн" in it[0].lower() for it in p_opt._search_settings("онлайн"))
+        assert any("ввода" in it[0].lower() for it in p_opt._search_settings("печать"))
+        assert any("оптимизации" in it[0].lower() for it in p_opt._search_settings("оптимизация"))
+        assert any("галерея" in it[0].lower() for it in p_opt._search_settings("галерея"))
+        assert p_opt._search_settings("несуществующая_белиберда_xyz") == []
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Photo Picker+Google Photos, Unlimited Accessories+Layers, AI Skills & unified perms verified")
 
 
 if __name__ == "__main__":

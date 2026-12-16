@@ -761,6 +761,7 @@ SANDBOX_CFG_KEYS = frozenset({
     "ai_watch", "ai_userlog", "digest_enabled", "digest_hour", "agent_paused",
     "ai_daily_cap", "ai_resp_tokens", "ai_hist_msgs", "ai_msg_chars", "ai_chats_mem",
     "ai_allow_settings", "ai_allow_sandbox_cfg", "ai_perm_level", "agent_dir_max_mb",
+    "perm_online_status", "perm_typing_read",
 })
 # Уровни разрешений в чате (как в Antigravity: Request Review / Default / Auto / Turbo)
 AI_PERM_LEVEL_ITEMS = [
@@ -1733,7 +1734,7 @@ class PixelAiPlugin(BasePlugin):
     def __init__(self):
         super().__init__()
         self._lock = threading.RLock()
-        # core: Р В РўвЂР В Р’ВµР В РЎвЂќР В Р’В»Р В Р’В°Р РЋР вЂљР В Р’В°Р РЋРІР‚С™Р В РЎвЂР В Р вЂ Р В Р вЂ¦Р В Р’В°Р РЋР РЏ Р РЋРІР‚С™Р В Р’В°Р В Р’В±Р В Р’В»Р В РЎвЂР РЋРІР‚В Р В Р’В° Р РЋР С“Р В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В РЎвЂўР РЋР РЏР В Р вЂ¦Р В РЎвЂР РЋР РЏ (Р В РЎвЂќР В Р’В»Р РЋР вЂ№Р РЋРІР‚РЋ -> Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’В°Р В Р’В»Р РЋР Р‰Р В Р вЂ¦Р В РЎвЂўР В Р’Вµ Р В Р’В·Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ)
+        # core: декларативная таблица состояния (ключ -> начальное значение)
         vars(self).update({
             "_affection": 50,
             "_ai_busy": False,
@@ -2426,6 +2427,9 @@ class PixelAiPlugin(BasePlugin):
         mode = clamp(as_int(self._cfg.get("ai_mode", AI_MODE_AUTO), AI_MODE_AUTO), 0, len(AI_MODE_ITEMS) - 1)
         unread = self._log_unread()
         return [
+            self._row("Поиск по настройкам", "Найти любой пункт, лимит или эффект",
+                      "msg_search", fn=self._show_settings_search),
+            Divider(),
             Header(text="ИИ"),
             self._row("Модель и провайдер",
                       "%s • %s • %s" % (AI_PROVIDERS[self._provider()], self._ai_model(),
@@ -3475,6 +3479,10 @@ class PixelAiPlugin(BasePlugin):
                          "Уходит провайдеру в запросах", "msg_recent"),
             self._toggle("ai_allow_location", "Локация (город)",
                          "Только по запросу инструмента", "msg_location", False),
+            self._toggle("perm_online_status", "Статус онлайна (реакции)",
+                         "Выкл = статус онлайна скрыт для AI", "msg_recent", False),
+            self._toggle("perm_typing_read", "Чтение ввода (печать)",
+                         "Скорость печати и КАПС в поле ввода", "msg_edit", False),
             self._row("Память: %d сообщ. / %d чат." % (mem, self._nget("ai_chats_mem")),
                       "0 — не запоминает чаты", "msg_stats", page=self._page_limits),
             Divider(text="Разрешения действуют только на твои запросы: на чужие сообщения агент отвечает коротко и без инструментов."),
@@ -3614,6 +3622,7 @@ class PixelAiPlugin(BasePlugin):
             "perm_files_read": 2, "perm_files_write": 1, "perm_send": 1, "perm_web": 2,
             "perm_set_pet": 1, "perm_set_sandbox": 0, "perm_agent": 2,
             "perm_location": 1, "perm_digest": 1, "perm_anim": 2,
+            "perm_online_status": False, "perm_typing_read": False,
             "ui_theme": 0, "ui_accent": 0, "ui_bg_style": 1,
             "ui_bubble_style": 2, "ui_pet_bubble": 2, "ui_radius": 1, "ui_font": 1,
             "ui_blur_enabled": True, "low_end_mode": False,
@@ -4460,13 +4469,19 @@ class PixelAiPlugin(BasePlugin):
              [("Сменить режим", lambda i=3: self._tour_mode(i)),
               ("Дальше →", lambda i=4: self._tour(i))]),
             ("5. Приватность и что я читаю",
-             "Реагировать я могу только на сообщения открытого чата. Это разрешение можно выключить — тогда "
-             "чужие сообщения не уходят провайдеру.\n\n"
+             "Настрой, к чему у плагина есть доступ. Всё это можно в любой момент изменить в «Разрешения AI и агента»:\n"
+             "• Статус онлайна — скрывать ли статус онлайна собеседника для AI и реакций.\n"
+             "• Поле ввода — разрешать ли проверять скорость печати и КАПС при наборе сообщения.\n"
+             "• Чужие сообщения — реагировать только в открытом чате (без инструментов).\n\n"
              "⚠ Предупреждение о данных: переписки и запросы, отправляемые в облачный AI, могут уходить на "
              "обучение моделей в зависимости от условий и тарифа твоего API-ключа (у бесплатных ключей это "
              "часто включено). Для полной приватности используй платный ключ без логирования, локальную "
              "модель на телефоне или режим инкогнито.",
-             [("Читать чужие сообщения: %s" % on_off(self._cfg.get("ai_auto_incoming", True)),
+             [("Статус онлайна для AI: %s" % ("открыт" if self._cfg.get("perm_online_status", False) else "скрыт ✓"),
+               lambda i=4: self._tour_toggle("perm_online_status", i)),
+              ("Чтение поля ввода (печать): %s" % ("разрешено" if self._cfg.get("perm_typing_read", False) else "запрещено ✓"),
+               lambda i=4: self._tour_toggle("perm_typing_read", i)),
+              ("Читать чужие сообщения: %s" % on_off(self._cfg.get("ai_auto_incoming", True)),
                lambda i=4: self._tour_toggle("ai_auto_incoming", i)),
               ("Показать все разрешения агента", lambda i=4: self._tour_perms(i)),
               ("Дальше →", lambda i=5: self._tour(i))]),
@@ -4580,6 +4595,8 @@ class PixelAiPlugin(BasePlugin):
         items = [
             ("Читать чужие сообщения", "ai_auto_incoming"), ("Умные реакции на важное", "ai_smart"),
             ("Читать мои сообщения", "ai_auto_check"), ("Видеть события Telegram", "tg_events"),
+            ("Статус онлайна для AI/реакций", "perm_online_status"),
+            ("Чтение ввода (скорость печати)", "perm_typing_read"),
             ("Передавать моё состояние", "ai_watch"), ("Узнавать мою локацию (город)", "ai_allow_location"),
             ("Искать в интернете", "ai_web_tools"),
             ("Работать с файлами", "ai_tools_files"), ("Инструменты агента", "ai_agent_tools"),
@@ -5559,7 +5576,7 @@ class PixelAiPlugin(BasePlugin):
             dbg_exc("host_attach", err)
         ready = self._pet is not None
         if not ready:
-            # Р В РЎвЂўР В РЎвЂќР В Р вЂ¦Р В РЎвЂў Р В Р’ВµР РЋРІР‚В°Р РЋРІР‚В Р В Р вЂ¦Р В Р’Вµ Р В РЎвЂ“Р В РЎвЂўР РЋРІР‚С™Р В РЎвЂўР В Р вЂ Р В РЎвЂў Р Р†Р вЂљРІР‚Сњ Р В РЎвЂ”Р В РЎвЂўР В Р вЂ Р РЋРІР‚С™Р В РЎвЂўР РЋР вЂљР В РЎвЂР В РЎВ Р В РЎвЂ”Р В РЎвЂўР В РЎвЂ”Р РЋРІР‚в„–Р РЋРІР‚С™Р В РЎвЂќР РЋРЎвЂњ Р РЋРІР‚РЋР РЋРЎвЂњР РЋРІР‚С™Р РЋР Р‰ Р В РЎвЂ”Р В РЎвЂўР В Р’В·Р В Р’В¶Р В Р’Вµ
+            # окно ещё не готово — повторим попытку чуть позже
             return run_on_ui_thread(lambda g=greet: self._start(g), 700)
         self._last_tick, self._running = time.monotonic(), True
         self._schedule(16)
@@ -5858,7 +5875,7 @@ class PixelAiPlugin(BasePlugin):
         self._particles = []
         for view in (self._bubble, self._pet, self._fab, self._work_view):
             self._remove_view(view)
-        # views: Р В РўвЂР В Р’ВµР В РЎвЂќР В Р’В»Р В Р’В°Р РЋР вЂљР В Р’В°Р РЋРІР‚С™Р В РЎвЂР В Р вЂ Р В Р вЂ¦Р В Р’В°Р РЋР РЏ Р РЋРІР‚С™Р В Р’В°Р В Р’В±Р В Р’В»Р В РЎвЂР РЋРІР‚В Р В Р’В° Р РЋР С“Р В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В РЎвЂўР РЋР РЏР В Р вЂ¦Р В РЎвЂР РЋР РЏ (Р В РЎвЂќР В Р’В»Р РЋР вЂ№Р РЋРІР‚РЋ -> Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’В°Р В Р’В»Р РЋР Р‰Р В Р вЂ¦Р В РЎвЂўР В Р’Вµ Р В Р’В·Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ)
+        # views: декларативная таблица состояния (ключ -> начальное значение)
         vars(self).update({
             "_bubble": None,
             "_decor": None,
@@ -5876,7 +5893,7 @@ class PixelAiPlugin(BasePlugin):
             self._state = "idle"
 
     def _remove_view(self, view):
-        """Р В РІР‚ВР В Р’ВµР В Р’В·Р В РЎвЂўР В РЎвЂ”Р В Р’В°Р РЋР С“Р В Р вЂ¦Р В РЎвЂў Р В РЎвЂўР РЋРІР‚С™Р РЋРІР‚В Р В Р’ВµР В РЎвЂ”Р В Р’В»Р РЋР РЏР В Р’ВµР РЋРІР‚С™ View: Р В РЎвЂ“Р В Р’В°Р РЋР С“Р В РЎвЂР РЋРІР‚С™ Р В Р’В°Р В Р вЂ¦Р В РЎвЂР В РЎВР В Р’В°Р РЋРІР‚В Р В РЎвЂР РЋР вЂ№ Р В РЎвЂ Р РЋРЎвЂњР В Р’В±Р В РЎвЂР РЋР вЂљР В Р’В°Р В Р’ВµР РЋРІР‚С™ Р В РЎвЂР В Р’В· Р РЋР вЂљР В РЎвЂўР В РўвЂР В РЎвЂР РЋРІР‚С™Р В Р’ВµР В Р’В»Р РЋР РЏ (Р В РЎвЂўР РЋРІвЂљВ¬Р В РЎвЂР В Р’В±Р В РЎвЂќР В РЎвЂ JNI Р В РЎвЂ“Р В Р’В»Р РЋРЎвЂњР РЋРІвЂљВ¬Р В Р’В°Р РЋРІР‚С™Р РЋР С“Р РЋР РЏ)."""
+        """Безопасно отцепляет View: гасит анимацию и убирает из родителя (ошибки JNI глушатся)."""
         for step in ("cancel", "unparent"):
             try:
                 if view is None:
@@ -7643,7 +7660,7 @@ class PixelAiPlugin(BasePlugin):
         return bmp
 
     def _grid_painter(self):
-        """Р В Р Р‹Р В РЎвЂўР В Р’В·Р В РўвЂР В Р’В°Р РЋРІР‚ВР РЋРІР‚С™ Р В РЎвЂ”Р РЋРЎвЂњР РЋР С“Р РЋРІР‚С™Р В РЎвЂўР В РІвЂћвЂ“ Р В РЎвЂќР В Р’В°Р В РўвЂР РЋР вЂљ GRID_WР вЂњРІР‚вЂќGRID_H Р В РЎвЂ Р В РЎвЂќР В РЎвЂР РЋР С“Р РЋРІР‚С™Р РЋР Р‰, Р РЋР вЂљР В РЎвЂР РЋР С“Р РЋРЎвЂњР РЋР вЂ№Р РЋРІР‚В°Р РЋРЎвЂњР РЋР вЂ№ Р В РЎвЂќР В Р’В»Р В Р’ВµР РЋРІР‚С™Р В РЎвЂќР В РЎвЂ Р РЋР С“Р В Р’ВµР РЋРІР‚С™Р В РЎвЂќР В РЎвЂ (Р РЋР С“ Р В РЎвЂўР В Р’В±Р РЋР вЂљР В Р’ВµР В Р’В·Р В РЎвЂќР В РЎвЂўР В РІвЂћвЂ“ Р В РЎвЂ”Р В РЎвЂў Р В РЎвЂќР РЋР вЂљР В Р’В°Р РЋР РЏР В РЎВ)."""
+        """Создаёт пустой кадр GRID_W×GRID_H и кисть, рисующую клетки сетки (с обрезкой по краям)."""
         cell = self._unit
         frame = Bitmap.createBitmap(GRID_W * cell, GRID_H * cell, Bitmap.Config.ARGB_8888)
         board, brush = Canvas(frame), Paint()
@@ -8295,7 +8312,7 @@ class PixelAiPlugin(BasePlugin):
         t0 = time.monotonic()
         self._state = "idle"
         self._x = self._y = self._vx = self._vy = 0.0
-        # engine: Р В РўвЂР В Р’ВµР В РЎвЂќР В Р’В»Р В Р’В°Р РЋР вЂљР В Р’В°Р РЋРІР‚С™Р В РЎвЂР В Р вЂ Р В Р вЂ¦Р В Р’В°Р РЋР РЏ Р РЋРІР‚С™Р В Р’В°Р В Р’В±Р В Р’В»Р В РЎвЂР РЋРІР‚В Р В Р’В° Р РЋР С“Р В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В РЎвЂўР РЋР РЏР В Р вЂ¦Р В РЎвЂР РЋР РЏ (Р В РЎвЂќР В Р’В»Р РЋР вЂ№Р РЋРІР‚РЋ -> Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’В°Р В Р’В»Р РЋР Р‰Р В Р вЂ¦Р В РЎвЂўР В Р’Вµ Р В Р’В·Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ)
+        # engine: декларативная таблица состояния (ключ -> начальное значение)
         vars(self).update({
             "_accel_prev": None,
             "_attach_check": 0.0,
@@ -11039,7 +11056,9 @@ class PixelAiPlugin(BasePlugin):
         return None
 
     def _poll_typing(self, now):
-        if not self._opt_profile()["surfaces"]:
+        if not self._cfg.get("perm_typing_read", False) or not self._opt_profile()["surfaces"]:
+            self._draft_text = ""
+            self._draft_len = 0
             return
         if now < self._type_check:
             return
@@ -11062,8 +11081,9 @@ class PixelAiPlugin(BasePlugin):
             self._typing_field_cache = (0, None)
             return
         length = len(text)
+        is_caps = text.isupper() and length > 8
         prev = self._draft_len
-        self._draft_text = text
+        self._draft_text = ""
         self._draft_len = length
         if length > prev:
             delta = length - prev
@@ -11074,7 +11094,7 @@ class PixelAiPlugin(BasePlugin):
             if self._typing_cpm > 420:
                 self._log_event("typing", "%d зн/мин" % int(self._typing_cpm))
                 self._react("typing_fast")
-            if text.isupper() and length > 8:
+            if is_caps:
                 self._react("caps")
             if length > 500:
                 self._react("draft_long")
@@ -11087,6 +11107,9 @@ class PixelAiPlugin(BasePlugin):
             self._draft_since = now
 
     def _poll_presence(self, now):
+        if not self._cfg.get("perm_online_status", False):
+            self._presence = None
+            return
         if now < self._presence_check:
             return
         self._presence_check = now + (4.0 * float(self._opt_profile()["poll_mult"]))
@@ -12407,6 +12430,20 @@ class PixelAiPlugin(BasePlugin):
         "🔢": ("msg_stats", "msg_list"),
         "🍕": ("msg_emoji_food", "msg_reactions"),
         "🛍": ("msg_stats", "msg_folder"),
+        "🔑": ("msg_secret", "msg_permissions"),
+        "📊": ("msg_stats", "msg_list"),
+        "👁": ("msg_recent", "msg_info"),
+        "⌨️": ("msg_edit", "msg_message"),
+        "⌨": ("msg_edit", "msg_message"),
+        "✨": ("msg_photo_settings", "msg_theme"),
+        "🫧": ("msg_photo_settings", "msg_colors"),
+        "⬜": ("msg_photo_settings", "msg_theme"),
+        "✏️": ("msg_edit", "msg_log"),
+        "✏": ("msg_edit", "msg_log"),
+        "⬇️": ("msg_download", "msg_location"),
+        "⬇": ("msg_download", "msg_location"),
+        "💻": ("msg_bot_commands", "msg_edit"),
+        "🎓": ("msg_help", "msg_info"),
     }
 
     def _font(self, role="regular"):
@@ -12670,6 +12707,9 @@ class PixelAiPlugin(BasePlugin):
         "🎨": 0xFFAF52DE, "🖌": 0xFFAF52DE, "🎭": 0xFFAF52DE, "🖼": 0xFFAF52DE, "🎮": 0xFFAF52DE, "🛍": 0xFFAF52DE,
         "📂": 0xFF2AABEE, "📁": 0xFF2AABEE, "☁️": 0xFF32ADE6, "☁": 0xFF32ADE6, "🚀": 0xFF5856D6,
         "🕘": 0xFF636366, "⏱": 0xFF32ADE6, "⚙": 0xFF636366, "⏸": 0xFF636366, "❔": 0xFF2AABEE,
+        "🔍": 0xFF2AABEE, "🔑": 0xFFF59E0B, "📊": 0xFF32ADE6, "👁": 0xFF34C759,
+        "⌨️": 0xFF5856D6, "✨": 0xFFAF52DE, "🫧": 0xFF32ADE6, "⬜": 0xFF636366,
+        "✏️": 0xFFF59E0B, "⬇️": 0xFF32ADE6, "💻": 0xFF5856D6, "🎓": 0xFF2AABEE,
     }
 
     def _tg26_group_card(self, context, rows):
@@ -18041,6 +18081,7 @@ class PixelAiPlugin(BasePlugin):
             data = self._agent_data()
             counts = (len(data["reminders"]), len(data["drafts"]), len(data["env"]))
         self._show_list_panel("Меню %s" % self._pet_name(), [
+            ("🔍 Поиск по настройкам", lambda: (self._close_panel(), self._show_settings_search())),
             ("🕘 История чатов", lambda: (self._close_panel(), self._show_history_panel())),
             ("✚ Новый чат", lambda: (self._close_panel(), self._chat_new())),
             ("🤖 Каталог моделей", lambda: (self._close_panel(), self._show_models_browser())),
@@ -19878,6 +19919,310 @@ class PixelAiPlugin(BasePlugin):
         if command == ".do":
             self._do_action({"do": arg or "hop"})
             return
+
+    # -------------------- поиск по настройкам плагина --------------------
+
+    def _settings_search_catalog(self):
+        """Полный индекс всех настроек, лимитов и экранов PixelAi для мгновенного поиска."""
+        on_off = lambda k, d=False: "вкл" if self._cfg.get(k, d) else "выкл"
+        def tog(key, label, d=False):
+            nv = not bool(self._cfg.get(key, d))
+            self._on_cfg_change(key, nv)
+            self._notify("%s: %s" % (label, "вкл ✓" if nv else "выкл"))
+            self._build_settings_search(getattr(self, "_settings_q", ""))
+        def edit_num(key, hint):
+            self._close_panel(immediate=True)
+            self._show_input(hint, [
+                {"key": key, "hint": hint, "value": str(self._nget(key))},
+            ], lambda k=key: (self._on_num_change(k, self.get_setting(k, "")), self._notify("Сохранено ✓")))
+        return [
+            ("⚡ Уровень оптимизации", OPT_LEVEL_ITEMS[self._opt_level()],
+             "оптимизация слабые устройства фпс fps лаги память озу ram performance low end",
+             lambda: (self._close_panel(immediate=True), self._show_opt_quick_picker())),
+            ("📁 Лимит папки агента (МБ / безлимит)", "Сейчас: %s / %s" % (
+                self._fmt_bytes(self._sandbox_usage_bytes()), self._sandbox_limit_label()),
+             "папка агента песочница лимит безлимит размер мб квота файлы workspace dir",
+             lambda: edit_num("agent_dir_max_mb", "Лимит папки агента в МБ (0 = безлимит)")),
+            ("🗑 Очистить кэш ОЗУ сейчас", self._ram_brief(),
+             "очистить кэш память озу ram gc тормозит освободить",
+             lambda: (self._flush_ram_now(), self._build_settings_search(getattr(self, "_settings_q", "")))),
+            ("🤖 Каталог моделей и провайдер", "%s • %s" % (AI_PROVIDERS[self._provider()], self._ai_model()),
+             "модель провайдер openrouter deepseek groq anthropic claude openai cloudflare",
+             lambda: (self._close_panel(immediate=True), self._show_models_browser())),
+            ("🔑 API-ключ и endpoint", "Ключ: %s" % (self._mask_key(self._active_api_key()) or "не задан"),
+             "ключ api key токен endpoint антропик дипсик опенроутер",
+             lambda: (self._close_panel(immediate=True), self._show_credentials())),
+            ("📱 Локальные модели (Ollama / Termux / GGUF)", "Запуск нейросети на телефоне без сети",
+             "локальная локалка ollama termux gguf huggingface llama cpp без интернета",
+             lambda: (self._close_panel(immediate=True), self._show_local_hub())),
+            ("📊 Дневной лимит токенов", "%s токенов (0 = без лимита)" % format(self._nget("ai_daily_cap"), ","),
+             "лимит токены бюджет расход день cap tokens",
+             lambda: edit_num("ai_daily_cap", "Дневной лимит токенов (0 = без лимита)")),
+            ("🧠 Память чата (сообщений)", "%d сообщ. в контексте AI" % self._nget("ai_hist_msgs"),
+             "память контекст история сообщений помнить hist",
+             lambda: edit_num("ai_hist_msgs", "Сколько сообщений помнить (0–40)")),
+            ("🛡 Уровень прав чата (Antigravity)", AI_PERM_LEVEL_ITEMS[self._chat_perm_level()],
+             "права разрешения чат турбо авто обзор review default auto turbo",
+             lambda: (self._close_panel(immediate=True), self._show_chat_perm_picker())),
+            ("🛡 Матрица разрешений AI", "Подтверждение для файлов, веба, настроек, песочницы",
+             "разрешения матрица файлы веб песочница подтверждение permissions",
+             lambda: (self._close_panel(immediate=True), self._show_ai_perms_quick_panel())),
+            ("👁 Статус онлайна для AI", "Сейчас: %s (нажми для переключения)" % (
+                "открыт" if self._cfg.get("perm_online_status", False) else "скрыт"),
+             "онлайн статус приватность скрывать online status privacy",
+             lambda: tog("perm_online_status", "Статус онлайна (реакции)", False)),
+            ("⌨️ Чтение поля ввода (скорость печати)", "Сейчас: %s (нажми для переключения)" % (
+                "разрешено" if self._cfg.get("perm_typing_read", False) else "запрещено"),
+             "печать ввод текст поле капс скорость приватность typing edittext",
+             lambda: tog("perm_typing_read", "Чтение ввода (печать)", False)),
+            ("📍 Локация (город) для агента", "Сейчас: %s (нажми для переключения)" % on_off("ai_allow_location", False),
+             "локация город гео время дата location ip",
+             lambda: tog("ai_allow_location", "Локация (город)", False)),
+            ("💬 Читать чужие сообщения", "Сейчас: %s (только открытый чат)" % on_off("ai_auto_incoming", True),
+             "чужие сообщения реакции входящие приватность incoming",
+             lambda: tog("ai_auto_incoming", "Читать чужие сообщения", True)),
+            ("🌐 Веб-поиск и чтение сайтов", "Сейчас: %s" % on_off("ai_web_tools", True),
+             "поиск интернет веб сайты web search fetch",
+             lambda: tog("ai_web_tools", "Поиск в интернете", True)),
+            ("📂 Скиллы AI (.md / .txt)", self._skills_brief(),
+             "скиллы skills md txt инструкции промпт файлы",
+             lambda: (self._close_panel(immediate=True), self._show_skills_manager())),
+            ("📰 Дайджест каналов", "Каналов выбрано: %d" % len(self._digest_channels_get()),
+             "дайджест каналы сводка новости digest channels",
+             lambda: (self._close_panel(immediate=True), self._show_digest_quick())),
+            ("🖌 Тема и стиль интерфейса", UI_THEME_ITEMS[clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, 3)],
+             "тема стиль дизайн ui oled dark светлая телеграм blur оформление",
+             lambda: (self._close_panel(immediate=True), self._show_ui_theme_picker())),
+            ("✨ Настоящий Blur (GPU)", "Сейчас: %s • сила %d%%" % (
+                on_off("ui_blur_enabled", True), self._nget("ui_blur_pct")),
+             "блюр blur размытие gpu rendereffect стекло",
+             lambda: tog("ui_blur_enabled", "Настоящий Blur (GPU)", True)),
+            ("✨ Сила размытия Blur (%)", "Сейчас: %d%%" % self._nget("ui_blur_pct"),
+             "блюр blur процент сила размытия",
+             lambda: edit_num("ui_blur_pct", "Сила размытия Blur (0–100%)")),
+            ("🫧 Прозрачность поверхностей (%)", "Сейчас: %d%%" % self._nget("ui_alpha_pct"),
+             "прозрачность alpha стекло фон",
+             lambda: edit_num("ui_alpha_pct", "Прозрачность поверхностей (0–85%)")),
+            ("⬜ Скругление углов (%)", "Сейчас: %d%%" % self._nget("ui_radius_pct"),
+             "скругление углы радиус radius",
+             lambda: edit_num("ui_radius_pct", "Скругление углов (0–100%)")),
+            ("🖼 Галерея для фото AI", self._gallery_pref_label(),
+             "галерея фото картинки google photos недавние vision",
+             lambda: (self._close_panel(immediate=True), self._show_gallery_app_picker())),
+            ("📍 Позиция и стиль кнопки чата", "Кнопка: %s • X:%d%% Y:%d%%" % (
+                on_off("chat_button", True), self._nget("fab_pos_x"), self._nget("fab_pos_y")),
+             "кнопка чата позиция fab внизу перетащить положение",
+             lambda: (self._close_panel(immediate=True), self._show_fab_editor())),
+            ("💬 Открыть чат с питомцем", "Полноэкранный чат, история, файлы",
+             "чат открыть переписка диалог",
+             lambda: (self._close_panel(immediate=True), self._open_full_chat())),
+            ("✏️ Имя питомца", "Сейчас: %s" % self._pet_name(),
+             "имя назвать питомец pet name",
+             lambda: (self._close_panel(immediate=True), self._show_name_input())),
+            ("🎨 Редактор спрайтов (18×13)", "Своих спрайтов: %d" % len(self._custom_sprites_dict()),
+             "спрайты рисовать пиксель арт студия эмоции sprites",
+             lambda: (self._close_panel(immediate=True), self._show_sprite_emotions())),
+            ("🖌 Аксессуары и слои", self._accessories_brief(),
+             "аксессуары шапки очки шарф крылья слои спереди сзади hat",
+             lambda: (self._close_panel(immediate=True), self._show_accessories_manager())),
+            ("🛍 Магазин аксессуаров", "Баланс: %d монет" % self._coins_balance(),
+             "магазин шапки монеты купить shop coins",
+             lambda: (self._close_panel(immediate=True), self._show_pet_shop())),
+            ("⬇️ Гравитация питомца", "Сейчас: %s" % on_off("gravity", False),
+             "гравитация физика падает полки gravity",
+             lambda: tog("gravity", "Гравитация", False)),
+            ("🍕 Режим тамагочи", "Сейчас: %s • сытость %d%%" % (on_off("tamagotchi", True), int(self._hunger)),
+             "тамагочи голод энергия еда сон покормить tamagotchi",
+             lambda: tog("tamagotchi", "Режим тамагочи", True)),
+            ("🎮 Мини-игры", "Монетки, КНБ, угадай число, вкусняшки",
+             "игры мини игры монетки game",
+             lambda: (self._close_panel(immediate=True), self._show_minigames_menu())),
+            ("⏱ Помодоро и таймер", self._pomo_status_short(),
+             "помодоро таймер фокус pomodoro timer",
+             lambda: (self._close_panel(immediate=True), self._show_pomodoro_menu())),
+            ("💬 Свои оффлайн-фразы", "Триггеров: %d" % len(self._custom_triggers_load()),
+             "оффлайн фразы триггеры ответы без ключа offline",
+             lambda: (self._close_panel(immediate=True), self._show_custom_triggers())),
+            ("🏆 Статистика и достижения", self._ach_summary(),
+             "статистика ачивки достижения награды stats",
+             lambda: (self._close_panel(immediate=True), self._show_achievements_panel())),
+            ("📝 Свой системный промпт (режим 4)", "Характер питомца своими словами",
+             "промпт личность характер система prompt",
+             lambda: (self._close_panel(immediate=True), self._show_prompt_editor())),
+            ("💻 Редактор кода (Python / HTML)", "Файлов в папке: %d" % len(self._sandbox_list()),
+             "редактор код python html превью файлы",
+             lambda: (self._close_panel(immediate=True), self._open_editor("python"))),
+            ("🐞 Дебаг и логи", "Отчёт, диагностика и копирование лога",
+             "дебаг лог ошибки диагностика debug log",
+             lambda: (self._close_panel(immediate=True), self._show_debug_panel())),
+            ("❔ Помощь и команды", "Все команды чата (.help, .do, .ls…)",
+             "помощь команды справка help",
+             lambda: (self._close_panel(immediate=True), self._show_help())),
+            ("🎓 Обучение по плагину", "Пройти первичную настройку ещё раз",
+             "обучение гайд старт тур onboarding tour",
+             lambda: (self._close_panel(immediate=True), self._tour(0))),
+        ]
+
+    def _search_settings(self, query=""):
+        tokens = [t for t in re.split(r"\s+", str(query or "").strip().lower()) if t]
+        catalog = self._settings_search_catalog()
+        if not tokens:
+            return catalog
+        out = []
+        for item in catalog:
+            hay = (item[0] + " " + item[1] + " " + item[2]).lower()
+            if all(tok in hay for tok in tokens):
+                out.append(item)
+        return out
+
+    def _show_settings_search(self, initial_query=""):
+        self._on_ui(lambda: self._build_settings_search(initial_query))
+
+    def _build_settings_search(self, query=""):
+        activity = self._current_activity()
+        if activity is None:
+            return
+        self._close_panel(immediate=True)
+        self._settings_q = str(query or "")
+        pal = self._ui_palette()
+        glass = bool(pal.get("glass"))
+        top_safe, bot_safe, _sw, sh = self._safe_insets(activity)
+        root = self._overlay_root(activity, on_dismiss=self._close_panel)
+        card = LinearLayout(activity)
+        card.setOrientation(LinearLayout.VERTICAL)
+        card.setClickable(True)
+        card.setBackground(self._sheet_bg(floating=glass))
+        if pal.get("shadows", True):
+            try:
+                card.setElevation(float(AndroidUtilities.dp(14)))
+            except Exception:
+                pass
+        pad = AndroidUtilities.dp(16)
+        card.setPadding(pad, 0, pad, AndroidUtilities.dp(14) if glass else (bot_safe + AndroidUtilities.dp(14)))
+        hbar, hlp = self._sheet_handle(activity, root=root, card=card, on_dismiss=self._close_panel)
+        card.addView(hbar, hlp)
+
+        # Заголовок + закрыть
+        hrow = LinearLayout(activity)
+        hrow.setOrientation(LinearLayout.HORIZONTAL)
+        hrow.setGravity(Gravity.CENTER_VERTICAL)
+        self._attach_sheet_drag(hrow, root, card, self._close_panel)
+        head = TextView(activity)
+        head.setText("Поиск по настройкам")
+        self._typo(head, "sheet_title", pal["fd"])
+        head.setTextColor(pal["text"])
+        hrow.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
+        hrow.addView(self._nav_icon_btn(activity, "✕", self._close_panel, 38, bg=0, fg=pal["sub"],
+                                        icon=("msg_close", "ic_close_white"), icon_dp=20),
+                     LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
+        card.addView(hrow, LinearLayout.LayoutParams(-1, -2))
+
+        # Поле поиска в стиле Telegram 2026
+        srow = LinearLayout(activity)
+        srow.setOrientation(LinearLayout.HORIZONTAL)
+        srow.setGravity(Gravity.CENTER_VERTICAL)
+        srow.setBackground(self._round_bg(pal["surface_alt"], 14))
+        srow.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4))
+        search_et = EditText(activity)
+        search_et.setHint("Например: оптимизация, папка, блюр, онлайн…")
+        search_et.setText(self._settings_q)
+        search_et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0 + pal["fd"])
+        search_et.setTextColor(pal["text"])
+        search_et.setHintTextColor(pal["sub"])
+        search_et.setInputType(1)
+        search_et.setSingleLine(True)
+        search_et.setBackground(None)
+        srow.addView(search_et, LinearLayout.LayoutParams(0, -2, 1.0))
+
+        count_tv = TextView(activity)
+        self._typo(count_tv, "row_sub", pal["fd"])
+        count_tv.setTextColor(pal["sub"])
+        clp_cnt = LinearLayout.LayoutParams(-1, -2)
+        clp_cnt.topMargin = AndroidUtilities.dp(6)
+        clp_cnt.bottomMargin = AndroidUtilities.dp(4)
+
+        scroll = ScrollView(activity)
+        self._try("search scroll", scroll.setVerticalScrollBarEnabled, False)
+        list_host = LinearLayout(activity)
+        list_host.setOrientation(LinearLayout.VERTICAL)
+        scroll.addView(list_host, FrameLayout.LayoutParams(-1, -2))
+
+        def render_results(q_text):
+            self._settings_q = str(q_text or "")
+            items = self._search_settings(self._settings_q)
+            list_host.removeAllViews()
+            count_tv.setText("Найдено настроек: %d" % len(items) if self._settings_q.strip() else "Все разделы: %d" % len(items))
+            if not items:
+                emp = TextView(activity)
+                emp.setText("Ничего не найдено. Попробуй другое слово (например: «блюр», «папка», «права»).")
+                self._typo(emp, "row_sub", pal["fd"])
+                emp.setTextColor(pal["sub"])
+                emp.setGravity(Gravity.CENTER)
+                emp.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24))
+                list_host.addView(emp, LinearLayout.LayoutParams(-1, -2))
+                return
+            rows = [("%s\n%s" % (t, s), fn) for t, s, _kw, fn in items]
+            list_host.addView(self._tg26_group_card(activity, rows), LinearLayout.LayoutParams(-1, -2))
+
+        srow.addView(self._nav_icon_btn(activity, "→", lambda: render_results(str(search_et.getText() or "")),
+                                        36, accent=True, icon=("msg_search", "ic_ab_search"), icon_dp=18),
+                     LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(36)))
+        slp = LinearLayout.LayoutParams(-1, -2)
+        slp.topMargin = AndroidUtilities.dp(10)
+        card.addView(srow, slp)
+
+        # Быстрые чипы-теги для поиска в 1 тап
+        chip_scroll = HorizontalScrollView(activity)
+        chip_scroll.setHorizontalScrollBarEnabled(False)
+        chip_row = LinearLayout(activity)
+        chip_row.setOrientation(LinearLayout.HORIZONTAL)
+        for tag in ("Все", "Оптимизация", "Папка", "Blur", "Права", "Онлайн", "Печать", "Модель", "Аксессуары", "Галерея", "Скиллы"):
+            qval = "" if tag == "Все" else tag
+            cb = self._make_button(activity, tag, lambda q=qval: (search_et.setText(q), render_results(q)), small=True)
+            cb.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6))
+            clp = LinearLayout.LayoutParams(-2, -2)
+            clp.rightMargin = AndroidUtilities.dp(6)
+            chip_row.addView(cb, clp)
+        chip_scroll.addView(chip_row, FrameLayout.LayoutParams(-2, -2))
+        cslp = LinearLayout.LayoutParams(-1, -2)
+        cslp.topMargin = AndroidUtilities.dp(8)
+        card.addView(chip_scroll, cslp)
+        card.addView(count_tv, clp_cnt)
+
+        # Живая фильтрация при вводе текста (TextWatcher)
+        try:
+            tw_iface = jclass("android.text.TextWatcher")
+            class _LiveSearchWatcher(dynamic_proxy(tw_iface)):
+                def beforeTextChanged(self_w, s, st, cnt, aft):
+                    pass
+                def onTextChanged(self_w, s, st, bef, cnt):
+                    try:
+                        render_results(str(s or ""))
+                    except Exception:
+                        pass
+                def afterTextChanged(self_w, s):
+                    pass
+            search_et.addTextChangedListener(self._keep_listener(_LiveSearchWatcher(), "panel"))
+        except Exception:
+            pass
+
+        render_results(self._settings_q)
+        max_h = int(min(self._dp(430), max(self._dp(210), (sh - top_safe - bot_safe) * 0.52)))
+        card.addView(scroll, LinearLayout.LayoutParams(-1, max_h))
+
+        lp = FrameLayout.LayoutParams(-1, -2)
+        lp.gravity = Gravity.BOTTOM
+        if glass:
+            margin = AndroidUtilities.dp(12)
+            lp.setMargins(margin, top_safe + AndroidUtilities.dp(24), margin, bot_safe + AndroidUtilities.dp(10))
+        else:
+            lp.setMargins(0, top_safe + AndroidUtilities.dp(24), 0, 0)
+        root.addView(card, lp)
+        activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
+        self._panel = root
+        self._anim_sheet_in(root, card)
+        self._sync_back_callback()
+        self._bring_pet_to_front()
 
 
 PixelAi = PixelAiPlugin

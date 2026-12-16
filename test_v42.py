@@ -1694,7 +1694,43 @@ def test_runtime():
         assert p_pl._vote_icon_bitmap(False, 0xFF8E9BA8) is not None
         assert p_pl._chevron_bitmap(True, 0xFF8E9BA8) is not None
         assert p_pl._chevron_bitmap(False, 0xFF8E9BA8) is not None
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution verified")
+        # 33t. Public Downloads/PixelAi export on write/edit/send + UI-thread send_document + plan final-step auto-done + trace dedup
+        pub_dl = os.path.join(tmpdir, "pub_downloads")
+        os.makedirs(pub_dl, exist_ok=True)
+        p_pl._downloads_dir = lambda: pub_dl
+        p_pl._scan_media_file = lambda path: None
+        p_pl._cfg["downloads_dir"] = True
+        w_out = p_pl._tool_write_file({"name": "pixelfloppa/index.html", "content": "<h1>Hello</h1>"})
+        assert "Download/PixelAi/pixelfloppa/index.html" in w_out, w_out
+        pub_file = os.path.join(pub_dl, "PixelAi", "pixelfloppa", "index.html")
+        assert os.path.isfile(pub_file) and open(pub_file, encoding="utf-8").read() == "<h1>Hello</h1>"
+        e_out = p_pl._tool_edit_file({"name": "pixelfloppa/index.html", "old": "Hello", "new": "World"})
+        assert "Download/PixelAi/pixelfloppa/index.html" in e_out, e_out
+        assert open(pub_file, encoding="utf-8").read() == "<h1>World</h1>"
+        # send_file runs _send_document via _on_ui
+        ui_sent = []
+        orig_sd = ns.get("_send_document")
+        ns["_send_document"] = lambda peer, path, caption="": ui_sent.append((peer, path, caption))
+        try:
+            p_pl._on_ui = lambda fn, delay_ms=0: fn()
+            s_out = p_pl._send_file_now(os.path.join(pl_dir, "pixelfloppa", "index.html"), "pixelfloppa/index.html", 12345, "«Избранное»")
+            assert "отправлен" in s_out and len(ui_sent) == 1 and ui_sent[0][0] == 12345, (s_out, ui_sent)
+        finally:
+            ns["_send_document"] = orig_sd
+        # _finalize_plan_on_deliver closes final in_progress step on clean completion (4/5 -> 5/5), never on proceed or error
+        pl5 = [{"step": "s%d" % i, "status": "done"} for i in range(4)] + [{"step": "send", "status": "in_progress"}]
+        fin_ok = p_pl._finalize_plan_on_deliver(pl5, False, ["✅ send_file → ok"], "Готово!")
+        assert all(it["status"] == "done" for it in fin_ok), fin_ok
+        fin_prop = p_pl._finalize_plan_on_deliver(pl5, True, ["✅ todo → 4/5"], "План готов")
+        assert fin_prop[-1]["status"] == "in_progress"
+        fin_err = p_pl._finalize_plan_on_deliver(pl5, False, ["❌ send_file: err"], "Не вышло")
+        assert fin_err[-1]["status"] == "in_progress"
+        # _work_trace_add deduplicates ⏳ tool -> ✅ tool
+        p_pl._work_trace = []
+        p_pl._work_trace_add("⏳ send_file(name=pixelfloppa/index.html)")
+        p_pl._work_trace_add("✅ send_file → ок")
+        assert len(p_pl._work_trace) == 1 and p_pl._work_trace[0].startswith("✅ send_file"), p_pl._work_trace
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution + Public Downloads Export verified")
 
 
 if __name__ == "__main__":

@@ -6346,6 +6346,72 @@ class PixelAiPlugin(BasePlugin):
             log("[%s] sandbox write: %s" % (__id__, e))
             return None
 
+    def _export_to_public_downloads(self, rel_name, text):
+        """Копирует файл агента в публичную папку Загрузки/PixelAi (MediaStore.Downloads на Android 10–16),
+        чтобы его сразу было видно в приложении «Файлы» и в поиске устройства."""
+        if not self._cfg.get("downloads_dir", True):
+            return ""
+        rel = self._sandbox_name(rel_name)
+        if not rel:
+            return ""
+        raw_bytes = str(text or "").encode("utf-8")
+        # 1. Android 10–16 (SDK 29+): MediaStore.Downloads — работает без MANAGE_EXTERNAL_STORAGE и сразу индексируется
+        try:
+            if int(Build.VERSION.SDK_INT) >= 29:
+                ctx = self._pet.getContext() if self._pet is not None else self._current_activity()
+                if ctx is not None:
+                    resolver = ctx.getContentResolver()
+                    columns = jclass("android.provider.MediaStore$MediaColumns")
+                    uri_ext = jclass("android.provider.MediaStore$Downloads").EXTERNAL_CONTENT_URI
+                    sub = os.path.dirname(rel).replace("\\", "/").strip("/")
+                    fname = os.path.basename(rel)
+                    rel_dir = "Download/PixelAi/" + (sub + "/" if sub else "")
+                    ext = os.path.splitext(fname)[1].lower()
+                    mime = {
+                        ".html": "text/html", ".htm": "text/html", ".css": "text/css",
+                        ".js": "application/javascript", ".json": "application/json",
+                        ".md": "text/markdown", ".py": "text/x-python", ".txt": "text/plain",
+                        ".xml": "application/xml", ".svg": "image/svg+xml", ".csv": "text/csv",
+                    }.get(ext, "text/plain")
+                    # Удаляем старую копию с тем же именем и путём, чтобы не плодить «index (1).html»
+                    try:
+                        sel = "%s=? AND %s=?" % (columns.DISPLAY_NAME, columns.RELATIVE_PATH)
+                        sargs = jarray(jclass("java.lang.String"))([fname, rel_dir])
+                        resolver.delete(uri_ext, sel, sargs)
+                    except Exception:
+                        pass
+                    values = jclass("android.content.ContentValues")()
+                    values.put(columns.DISPLAY_NAME, fname)
+                    values.put(columns.MIME_TYPE, mime)
+                    values.put(columns.RELATIVE_PATH, rel_dir)
+                    uri = resolver.insert(uri_ext, values)
+                    if uri is not None:
+                        out_s = resolver.openOutputStream(uri, "w")
+                        if out_s is not None:
+                            try:
+                                out_s.write(raw_bytes)
+                                out_s.flush()
+                            finally:
+                                out_s.close()
+                            dbg("file", "exported MediaStore: %s%s (%d B)" % (rel_dir, fname, len(raw_bytes)))
+                            return rel_dir + fname
+        except Exception as e:
+            dbg("file", "mediastore export skip: %s" % str(e)[:80])
+        # 2. Фолбэк: прямая запись в Download/PixelAi (Android <= 9 или с разрешением)
+        try:
+            dl = self._downloads_dir()
+            if dl:
+                full = os.path.join(dl, "PixelAi", *rel.split("/"))
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as handle:
+                    handle.write(raw_bytes)
+                self._scan_media_file(full)
+                dbg("file", "exported fs: %s (%d B)" % (full, len(raw_bytes)))
+                return "Download/PixelAi/" + rel
+        except Exception as e:
+            dbg("file", "fs export err: %s" % str(e)[:80])
+        return ""
+
     def _sandbox_read(self, name):
         path = self._sandbox_path(name)
         if not path:
@@ -6623,7 +6689,10 @@ class PixelAiPlugin(BasePlugin):
         if len(content) > 60000:
             return "write_file: файл слишком большой (%d символов, максимум 60000)" % len(content)
         if self._sandbox_write(name, content):
+            pub = self._export_to_public_downloads(name, content)
             self._log_event("run", "write " + name)
+            if pub:
+                return "write_file: ок, записан %s (%d симв.) и сохранён в %s" % (name, len(content), pub)
             return "write_file: ок, записан %s (%d символов)" % (name, len(content))
         err_msg = getattr(self, "_sandbox_last_err", "")
         return "write_file: %s" % (err_msg if err_msg else ("ошибка записи " + name))
@@ -6697,10 +6766,14 @@ class PixelAiPlugin(BasePlugin):
                     "или перепиши файл целиком через write_file." % found)
         if len(content) + len(new) - len(old) > 60000:
             return "edit_file: файл станет слишком большим (максимум 60000 символов)"
-        if not self._sandbox_write(name, content.replace(old, new, 1)):
+        updated = content.replace(old, new, 1)
+        if not self._sandbox_write(name, updated):
             err_msg = getattr(self, "_sandbox_last_err", "")
             return "edit_file: %s" % (err_msg if err_msg else ("ошибка записи " + name))
+        pub = self._export_to_public_downloads(name, updated)
         self._log_event("run", "edit " + name)
+        if pub:
+            return "edit_file: ок, правка внесена в %s и обновлена в %s" % (name, pub)
         return "edit_file: ок, правка внесена в %s" % name
 
     def _tool_search_files(self, action):
@@ -6967,20 +7040,47 @@ class PixelAiPlugin(BasePlugin):
             return 0
 
     def _send_file_now(self, path, name, peer=None, where=None):
+        # Дублируем файл в Загрузки/PixelAi, чтобы он точно был виден в «Файлах» на телефоне
+        pub_note = ""
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                pub = self._export_to_public_downloads(name, handle.read())
+            if pub:
+                pub_note = " (также сохранён в %s)" % pub
+        except Exception:
+            pass
         if peer == "bot":
-            return self._send_file_to_bot(path, name)
+            return self._send_file_to_bot(path, name) + pub_note
         peer = as_int(peer, 0) or as_int(self._chat_dialog, 0) or self._self_peer()
         if not peer:
-            return "send_file: нет открытого чата"
+            return "send_file: нет открытого чата" + pub_note
         if _send_document is None:
-            return "send_file: отправка недоступна в этой версии SDK"
+            return "send_file: отправка недоступна в этой версии SDK" + pub_note
         where = where or "открытый чат"
+        caption = "Файл от %s: %s" % (self._pet_name(), name)
+        # Telegram SendMessagesHelper безопаснее вызывать строго на UI-потоке (как _debug_send!)
+        done_ev = threading.Event()
+        err_box = [None]
+
+        def _do_send_ui():
+            try:
+                _send_document(peer, path, caption=caption)
+                dbg("file", "send_document ok peer=%s path=%s" % (peer, name))
+            except Exception as e:
+                err_box[0] = e
+                dbg_exc("send_document", e)
+            finally:
+                done_ev.set()
+
         try:
-            _send_document(peer, path, caption="Файл от %s: %s" % (self._pet_name(), name))
+            self._on_ui(_do_send_ui)
+            done_ev.wait(timeout=4.0)
+            if err_box[0] is not None:
+                return "send_file: ошибка %s%s" % (str(err_box[0])[:120], pub_note)
             self._log_event("run", "send " + name)
-            return "send_file: ок, %s передан в отправку в %s" % (name, where)
+            return "send_file: ок, %s отправлен в %s%s" % (name, where, pub_note)
         except Exception as e:
-            return "send_file: ошибка %s" % str(e)[:120]
+            return "send_file: ошибка %s%s" % (str(e)[:120], pub_note)
 
     def _confirm_send_file(self, path, name, peer=None, where=None):
         try:
@@ -15019,7 +15119,7 @@ class PixelAiPlugin(BasePlugin):
         if (self._task_profile() == 2
                 or bool(getattr(self, "_work_plan", None))
                 or time.monotonic() < float(getattr(self, "_plan_exec_until", 0.0) or 0.0)):
-            return max(base, 12)
+            return max(base, 16)
         return base
 
     def _flatten_tool_chain_for_final(self, chain):
@@ -15801,12 +15901,22 @@ class PixelAiPlugin(BasePlugin):
             # команда набрана в чате с питомцем — ответ показываем там же с планом/шагами и временем работы
             started_at = float(getattr(self, "_work_started_at", 0.0) or 0.0)
             elapsed_s = max(1, int(round(time.monotonic() - started_at))) if started_at > 0 else 0
-            w_plan = list(getattr(self, "_work_plan", []) or [])
+            w_plan = [dict(it) for it in (getattr(self, "_work_plan", []) or []) if isinstance(it, dict)]
             w_ptitle = str(getattr(self, "_work_plan_title", "") or "")
             w_proceed = bool(getattr(self, "_work_plan_proceed", False))
+            w_trace = list(getattr(self, "_work_trace", []) or [])
+            # Если агент завершил финальный шаг (in_progress) и отдал итоговый ответ без ожидания подтверждений,
+            # но не успел сделать лишний вызов todo — автоматически закрываем оставшийся активный шаг как done!
+            w_plan_done = self._finalize_plan_on_deliver(w_plan, w_proceed, w_trace, say)
+            if w_plan_done != w_plan:
+                w_plan = w_plan_done
+                with self._lock:
+                    self._agent_data()["plan"] = [dict(it) for it in w_plan]
+                    self._agent_save()
+            self._work_plan = w_plan
             self._chat_add_bot(
                 say or "(пустой ответ)", code, lang,
-                tools=list(getattr(self, "_work_trace", [])),
+                tools=w_trace,
                 plan=w_plan, plan_title=w_ptitle, plan_proceed=w_proceed, elapsed=elapsed_s,
             )
         elif say:
@@ -18726,12 +18836,35 @@ class PixelAiPlugin(BasePlugin):
         self._work_trace_open = False
         self._on_ui(self._work_trace_refresh)
 
+    @staticmethod
+    def _finalize_plan_on_deliver(plan, proceed, trace, say):
+        """Если план выполнялся (не ждёт «Выполнить» и нет запроса подтверждения/ошибки) и модель отдала
+        финальный ответ на последнем шаге (in_progress), закрывает его как done — чтобы не висело 4/5."""
+        if not plan or proceed or not str(say or "").strip():
+            return plan
+        tr = list(trace or [])
+        if any(("Ждёт подтверждения" in s or "❌" in s or "🚫" in s) for s in tr[-4:]):
+            return plan
+        pending_n = sum(1 for it in plan if it.get("status") == "pending")
+        inprog_n = sum(1 for it in plan if it.get("status") == "in_progress")
+        if inprog_n > 0 and pending_n == 0:
+            return [dict(it, status="done") if it.get("status") == "in_progress" else dict(it) for it in plan]
+        return plan
+
     def _work_trace_add(self, line):
         buf = getattr(self, "_work_trace", None)
         if not isinstance(buf, list):
             buf = []
             self._work_trace = buf
-        buf.append(str(line)[:110])
+        s = str(line)[:110]
+        # Заменяем «⏳ <tool>(...)» на результат «✅ <tool> → ...» / «❌ <tool>: ...», чтобы не дублировать каждую операцию
+        if buf and (s.startswith("✅ ") or s.startswith("❌ ") or s.startswith("🚫 ")):
+            tool_nm = s[2:].split(" ", 1)[0].rstrip(":")
+            if tool_nm and buf[-1].startswith("⏳ " + tool_nm):
+                buf[-1] = s
+                self._on_ui(self._work_trace_refresh)
+                return
+        buf.append(s)
         if len(buf) > 20:
             del buf[:-20]
         self._on_ui(self._work_trace_refresh)

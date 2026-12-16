@@ -1293,9 +1293,14 @@ def test_runtime():
         assert p_fx._font("mono") is not None
         assert p_fx._tg_drawable(None, ("ic_ab_back",), 0xFFFFFFFF) is None  # graceful fallback without real Android Resources
         p_fx._ripple_selector(0xFF3390EC, 10)
-        btn_nav = p_fx._nav_icon_btn(None, "✕", lambda: None, icon=("msg_close", "ic_close_white"), nudge_x_dp=1.0)
+        btn_nav = p_fx._nav_icon_btn(None, "✕", lambda: None, icon=("msg_close", "ic_close_white"), nudge_x_dp=1.0, bg=0xFF1C1C1E, fg=0xFFFFFFFF, icon_dp=20)
         assert btn_nav is not None
-        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit, 30s anti-repeat & native Telegram UI (better-ui + better-typography) verified")
+        assert all(all(ord(c) <= 0x2600 for c in s) for s in ns["AI_PERM_LEVEL_SHORT"]), ns["AI_PERM_LEVEL_SHORT"]
+        assert isinstance(p_fx._EMOJI_BADGE_COLOR, dict) and len(p_fx._EMOJI_BADGE_COLOR) >= 25
+        p_fx._anim_msg_in(tv_t)
+        p_fx._anim_icon_morph(tv_t)
+        p_fx._anim_sheet_out(None)
+        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit, 30s anti-repeat & Telegram 2026 UI+animations verified")
 
 
 if __name__ == "__main__":

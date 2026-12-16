@@ -2806,12 +2806,8 @@ class PixelAiPlugin(BasePlugin):
                      default=clamp(as_int(self._cfg.get("pet_mascot", 0), 0), 0, len(MASCOT_ITEMS) - 1),
                      items=MASCOT_ITEMS, icon="msg_bot",
                      on_change=lambda v: self._on_cfg_change("pet_mascot", as_int(v, 0))),
-            Selector(key="pet_hat", text="Аксессуар (слот 1)",
-                     default=clamp(as_int(self._cfg.get("pet_hat", 0), 0), 0, len(PET_HAT_ITEMS) - 1),
-                     items=PET_HAT_ITEMS, icon="msg_sticker",
-                     on_change=lambda v: self._on_hat_select(as_int(v, 0))),
-            self._row("Аксессуары (до 3) и свои",
-                      "Надето: %d/3 • своих: %d" % (len(self._equipped_accessories()), len(self._custom_accessories_dict())),
+            self._row("Аксессуары и слои",
+                      self._accessories_brief(),
                       "msg_sticker", fn=self._show_accessories_manager),
             Selector(key="color", text="Окрас питомца", default=clamp(as_int(self._cfg.get("color", 0), 0), 0,
                                                             len(COLOR_THEMES) - 1),
@@ -6760,21 +6756,127 @@ class PixelAiPlugin(BasePlugin):
         self._notify("Надето: %s (%d/3) ✓" % (label or acc_key, len(cur)))
         return True
 
+    def _accessory_label(self, acc_key):
+        s = str(acc_key or "")
+        if s.startswith("acc:"):
+            return s[4:]
+        if s.startswith("hat:"):
+            hid = clamp(as_int(s[4:], 0), 0, len(PET_HAT_ITEMS) - 1)
+            return re.sub(r"^[^\wА-Яа-яЁё]+", "", PET_HAT_ITEMS[hid]).strip() or PET_HAT_ITEMS[hid]
+        return s
+
+    def _accessories_brief(self):
+        cur = self._equipped_accessories()
+        cnt_custom = len(self._custom_accessories_dict())
+        if not cur:
+            return "Нет (0/3) • своих: %d" % cnt_custom
+        names = ", ".join(self._accessory_label(k) for k in cur[:2])
+        if len(cur) > 2:
+            names += " +%d" % (len(cur) - 2)
+        if len(names) > 24:
+            names = names[:23].rstrip() + "…"
+        return "%s (%d/3) • слои" % (names, len(cur))
+
+    def _accessory_layers_dict(self):
+        cached = getattr(self, "_acc_layers_cache", None)
+        if isinstance(cached, dict):
+            return cached
+        out = {}
+        try:
+            raw = str(self.get_setting("px_acc_layers_json", "") or "").strip()
+            data = json.loads(raw) if raw else {}
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if v in ("front", "back"):
+                        out[str(k)] = v
+        except Exception:
+            out = {}
+        self._acc_layers_cache = out
+        return out
+
+    def _accessory_layer(self, acc_key):
+        return self._accessory_layers_dict().get(str(acc_key or ""), "front")
+
+    def _set_accessory_layer(self, acc_key, layer):
+        layer = "back" if str(layer) == "back" else "front"
+        data = dict(self._accessory_layers_dict())
+        if layer == "front":
+            data.pop(str(acc_key), None)
+        else:
+            data[str(acc_key)] = "back"
+        self._acc_layers_cache = data
+        try:
+            self.set_setting("px_acc_layers_json", json.dumps(data, ensure_ascii=False))
+        except Exception:
+            pass
+        if isinstance(getattr(self, "_frames", None), dict):
+            self._frames.clear()
+        self._frame_key = None
+
+    def _move_accessory_order(self, acc_key, delta):
+        cur = list(self._equipped_accessories())
+        if acc_key not in cur:
+            return False
+        idx = cur.index(acc_key)
+        nxt = clamp(idx + int(delta), 0, len(cur) - 1)
+        if nxt == idx:
+            return False
+        cur[idx], cur[nxt] = cur[nxt], cur[idx]
+        self._save_equipped_accessories(cur)
+        return True
+
+    def _show_accessory_layer_menu(self, acc_key, title):
+        cur = self._equipped_accessories()
+        layer = self._accessory_layer(acc_key)
+        idx = cur.index(acc_key) if acc_key in cur else -1
+        def set_l(val):
+            self._set_accessory_layer(acc_key, val)
+            self._notify("Слой «%s»: %s ✓" % (title, "сзади питомца" if val == "back" else "поверх питомца"))
+            self._close_panel(immediate=True)
+            self._show_accessories_manager()
+        rows = [
+            (("✓ " if layer == "front" else "🔼 ") + "Спереди (поверх питомца)\nШапки, очки, шарф — перекрывает питомца",
+             lambda: set_l("front")),
+            (("✓ " if layer == "back" else "🔽 ") + "Сзади (позади питомца)\nКрылья, плащ, аура, хвост — рисуется за телом",
+             lambda: set_l("back")),
+        ]
+        if idx >= 0 and len(cur) > 1:
+            if idx < len(cur) - 1:
+                rows.append(("⬆ Выше остальных аксессуаров\nСейчас порядок: %d из %d" % (idx + 1, len(cur)),
+                             lambda: (self._move_accessory_order(acc_key, 1), self._close_panel(immediate=True), self._show_accessories_manager())))
+            if idx > 0:
+                rows.append(("⬇ Ниже остальных аксессуаров\nСейчас порядок: %d из %d" % (idx + 1, len(cur)),
+                             lambda: (self._move_accessory_order(acc_key, -1), self._close_panel(immediate=True), self._show_accessories_manager())))
+        if acc_key.startswith("acc:"):
+            rows.append(("✎ Редактировать пиксель-арт",
+                         lambda n=acc_key[4:]: (self._close_panel(immediate=True), self._open_accessory_editor(n))))
+        rows.append(("🗑 Снять аксессуар",
+                     lambda: (self._toggle_accessory(acc_key, title), self._close_panel(immediate=True), self._show_accessories_manager())))
+        self._show_list_panel("Слой · %s" % title, rows,
+                              "Выбери, рисовать ли аксессуар поверх питомца или позади него, а также порядок среди надетых.")
+
     def _show_accessories_manager(self):
         cur = self._equipped_accessories()
         owned_h = set(self._wallet_load().get("hats") or [])
         custom_acc = self._custom_accessories_dict()
-        rows = [
-            ("✚ Создать свой аксессуар (18×13)\nНарисовать шапку, очки, шарф поверх питомца",
-             lambda: (self._close_panel(immediate=True), self._prompt_new_accessory())),
-        ]
+        rows = []
+        # Надетые аксессуары сверху с быстрым выбором слоя (Спереди / Сзади / порядок)
+        for i, acc_key in enumerate(cur):
+            title = self._accessory_label(acc_key)
+            lay = self._accessory_layer(acc_key)
+            lay_lbl = "Сзади (за питомцем)" if lay == "back" else "Спереди (поверх)"
+            rows.append(("✓ Слой %d · %s\n%s — нажми для смены слоя или снятия" % (i + 1, title, lay_lbl),
+                         lambda k=acc_key, t=title: (self._close_panel(immediate=True), self._show_accessory_layer_menu(k, t))))
         if cur:
             rows.append(("🗑 Снять все аксессуары (%d/3)" % len(cur),
                          lambda: (self._save_equipped_accessories([]), self._close_panel(immediate=True), self._show_accessories_manager())))
+        rows.append(("✚ Создать свой аксессуар (18×13)\nШапка, крылья, плащ, очки — с выбором слоя",
+                     lambda: (self._close_panel(immediate=True), self._prompt_new_accessory())))
         for name in sorted(custom_acc.keys()):
             key = "acc:" + name
             on = key in cur
-            rows.append((("✓ " if on else "🖌 ") + "%s (свой)%s\nНажми — %s" % (name, " · надето" if on else "", "снять" if on else "надеть"),
+            lay_s = "сзади" if self._accessory_layer(key) == "back" else "спереди"
+            rows.append((("✓ " if on else "🖌 ") + "%s (свой · %s)%s\nНажми — %s" % (name, lay_s, " · надето" if on else "", "снять" if on else "надеть"),
                          lambda k=key, n=name: (self._toggle_accessory(k, n), self._close_panel(immediate=True), self._show_accessories_manager())))
             rows.append(("✎ Редактировать «%s»" % name,
                          lambda n=name: (self._close_panel(immediate=True), self._open_accessory_editor(n))))
@@ -6784,11 +6886,12 @@ class PixelAiPlugin(BasePlugin):
             key = "hat:%d" % hid
             on = key in cur
             title = PET_HAT_ITEMS[hid]
-            rows.append((("✓ " if on else "🎨 ") + "%s%s" % (title, " · надето" if on else ""),
+            lay_s = " · сзади" if (on and self._accessory_layer(key) == "back") else ""
+            rows.append((("✓ " if on else "🎨 ") + "%s%s%s" % (title, " · надето" if on else "", lay_s),
                          lambda k=key, t=title: (self._toggle_accessory(k, t), self._close_panel(immediate=True), self._show_accessories_manager())))
         rows.append(("🛍 Магазин аксессуаров\nОткрыть новые за монетки", lambda: (self._close_panel(immediate=True), self._show_pet_shop())))
-        self._show_list_panel("Аксессуары (%d из 3)" % len(cur), rows,
-                              "Можно надеть до 3 аксессуаров одновременно — включая свои, нарисованные в редакторе!")
+        self._show_list_panel("Аксессуары и слои (%d из 3)" % len(cur), rows,
+                              "До 3 аксессуаров одновременно. Для каждого надетого можно выбрать слой: поверх или позади питомца.")
 
     def _prompt_new_accessory(self):
         def start_draw():
@@ -6824,7 +6927,8 @@ class PixelAiPlugin(BasePlugin):
             grid = [list(row) for row in sprites[emotion]] if emotion in sprites else self._builtin_grid(emotion)
             ghost = None
         _, body_col, _ = self._palette()
-        state = {"color": body_col, "show_ghost": is_acc, "undo": []}
+        init_layer = self._accessory_layer("acc:" + emotion) if is_acc else "front"
+        state = {"color": body_col, "show_ghost": is_acc, "layer": init_layer, "undo": []}
 
         pal = self._ui_palette()
         glass = bool(pal.get("glass"))
@@ -6891,16 +6995,29 @@ class PixelAiPlugin(BasePlugin):
                     paint.setColor(jint(c_light if (x + y) % 2 == 0 else c_dark))
                     canvas.drawRect(float(x * cell), float(y * cell),
                                     float((x + 1) * cell), float((y + 1) * cell), paint)
-                    if state["show_ghost"] and ghost is not None and ghost[y][x] is not None:
-                        gc = (int(ghost[y][x]) & 0xFFFFFF) | 0x4D000000
-                        paint.setColor(jint(as_java_color(gc)))
-                        canvas.drawRect(float(x * cell), float(y * cell),
-                                        float((x + 1) * cell), float((y + 1) * cell), paint)
                     val = grid[y][x]
-                    if val is not None:
-                        paint.setColor(jint(as_java_color(val)))
-                        canvas.drawRect(float(x * cell), float(y * cell),
-                                        float((x + 1) * cell), float((y + 1) * cell), paint)
+                    has_ghost = state["show_ghost"] and ghost is not None and ghost[y][x] is not None
+                    if state.get("layer") == "back":
+                        # Слой «Сзади»: сначала пиксели аксессуара, затем полупрозрачный силуэт питомца поверх
+                        if val is not None:
+                            paint.setColor(jint(as_java_color(val)))
+                            canvas.drawRect(float(x * cell), float(y * cell),
+                                            float((x + 1) * cell), float((y + 1) * cell), paint)
+                        if has_ghost:
+                            gc = (int(ghost[y][x]) & 0xFFFFFF) | 0x99000000
+                            paint.setColor(jint(as_java_color(gc)))
+                            canvas.drawRect(float(x * cell), float(y * cell),
+                                            float((x + 1) * cell), float((y + 1) * cell), paint)
+                    else:
+                        if has_ghost:
+                            gc = (int(ghost[y][x]) & 0xFFFFFF) | 0x4D000000
+                            paint.setColor(jint(as_java_color(gc)))
+                            canvas.drawRect(float(x * cell), float(y * cell),
+                                            float((x + 1) * cell), float((y + 1) * cell), paint)
+                        if val is not None:
+                            paint.setColor(jint(as_java_color(val)))
+                            canvas.drawRect(float(x * cell), float(y * cell),
+                                            float((x + 1) * cell), float((y + 1) * cell), paint)
             paint.setColor(jint(c_grid))
             paint.setStrokeWidth(1.0)
             for x in range(GRID_W + 1):
@@ -7025,6 +7142,23 @@ class PixelAiPlugin(BasePlugin):
         tlp.topMargin = AndroidUtilities.dp(10)
         card.addView(tools_row, tlp)
 
+        if is_acc:
+            lay_btn = [None]
+            def toggle_layer():
+                state["layer"] = "back" if state["layer"] == "front" else "front"
+                if lay_btn[0] is not None:
+                    lay_btn[0].setText("Слой: Сзади (за питомцем)" if state["layer"] == "back" else "Слой: Спереди (поверх питомца)")
+                redraw()
+            lb = self._make_button(
+                activity,
+                "Слой: Сзади (за питомцем)" if state["layer"] == "back" else "Слой: Спереди (поверх питомца)",
+                toggle_layer, small=True,
+            )
+            lay_btn[0] = lb
+            llp = LinearLayout.LayoutParams(-1, -2)
+            llp.topMargin = AndroidUtilities.dp(8)
+            card.addView(lb, llp)
+
         # Нижний ряд: Сброс/Удалить + главная синяя кнопка «Сохранить»
         def do_save():
             if is_acc:
@@ -7032,11 +7166,13 @@ class PixelAiPlugin(BasePlugin):
                 data[emotion] = [list(r) for r in grid]
                 self._custom_accessories_save(data)
                 key = "acc:" + emotion
+                self._set_accessory_layer(key, state["layer"])
                 cur = self._equipped_accessories()
                 if key not in cur and len(cur) < 3:
                     cur.append(key)
                     self._save_equipped_accessories(cur)
-                self._notify("Аксессуар «%s» сохранён ✓" % label)
+                self._notify("Аксессуар «%s» (%s) сохранён ✓" % (
+                    label, "сзади" if state["layer"] == "back" else "спереди"))
                 self._show_accessories_manager()
             else:
                 data = dict(self._custom_sprites_dict())
@@ -7091,11 +7227,15 @@ class PixelAiPlugin(BasePlugin):
         self._sync_back_callback()
         self._bring_pet_to_front()
 
-    def _draw_pet_hat(self, canvas, bmp_w, bmp_h):
-        """Рисует до 3 надетых аксессуаров одновременно (встроенные шапки/очки/шарф + пользовательские 18×13)."""
+    def _draw_pet_hat(self, canvas, bmp_w, bmp_h, layer=None):
+        """Рисует до 3 надетых аксессуаров с учётом слоя (layer='back' за питомцем / 'front' поверх / None все)."""
         equipped = self._equipped_accessories()
         if not equipped:
             return
+        if layer in ("front", "back"):
+            equipped = [k for k in equipped if self._accessory_layer(k) == layer]
+            if not equipped:
+                return
         paint = Paint()
         ux = float(bmp_w) / float(GRID_W)
         uy = float(bmp_h) / float(GRID_H)
@@ -7186,6 +7326,7 @@ class PixelAiPlugin(BasePlugin):
             s = self._unit
             bmp = Bitmap.createBitmap(GRID_W * s, GRID_H * s, Bitmap.Config.ARGB_8888)
             canvas = Canvas(bmp)
+            self._draw_pet_hat(canvas, GRID_W * s, GRID_H * s, layer="back")
             paint = Paint()
             dy = 1 if squash > 0 else 0
             for y in range(GRID_H):
@@ -7197,11 +7338,20 @@ class PixelAiPlugin(BasePlugin):
                         paint.setColor(jint(as_java_color(color)))
                         canvas.drawRect(float(x * s), float(ty * s),
                                         float((x + 1) * s), float((ty + 1) * s), paint)
-            self._draw_pet_hat(canvas, GRID_W * s, GRID_H * s)
+            self._draw_pet_hat(canvas, GRID_W * s, GRID_H * s, layer="front")
             return bmp
         bmp = self._render_builtin_frame(key)
         try:
-            self._draw_pet_hat(Canvas(bmp), int(bmp.getWidth()), int(bmp.getHeight()))
+            bw, bh = int(bmp.getWidth()), int(bmp.getHeight())
+            has_back = any(self._accessory_layer(k) == "back" for k in self._equipped_accessories())
+            if has_back and bw > 0 and bh > 0:
+                comp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                cc = Canvas(comp)
+                self._draw_pet_hat(cc, bw, bh, layer="back")
+                cc.drawBitmap(bmp, 0.0, 0.0, None)
+                self._draw_pet_hat(cc, bw, bh, layer="front")
+                return comp
+            self._draw_pet_hat(Canvas(bmp), bw, bh, layer="front")
         except Exception:
             pass
         return bmp

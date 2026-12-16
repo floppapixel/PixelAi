@@ -1325,6 +1325,30 @@ def test_runtime():
         assert len(p_fx._equipped_accessories()) == 3
         p_fx._custom_accessories_save({"Крылья": [[None] * 18 for _ in range(13)]})
         assert "Крылья" in p_fx._custom_accessories_dict()
+        # Unified accessories entry (no duplicate slot 1) + accessory layers (front/back) & z-order
+        look_items = p_fx._page_pet_look()
+        assert len(look_items) == 10, len(look_items)
+        assert "слои" in p_fx._accessories_brief() or "0/3" in p_fx._accessories_brief()
+        assert "Аксессуар (слот 1)" not in open(PLUGIN_PATH, "r", encoding="utf-8").read()
+        assert p_fx._accessory_layer("acc:Крылья") == "front"
+        p_fx._set_accessory_layer("acc:Крылья", "back")
+        assert p_fx._accessory_layer("acc:Крылья") == "back"
+        p_fx._set_accessory_layer("acc:Крылья", "front")
+        assert p_fx._accessory_layer("acc:Крылья") == "front"
+        p_fx._save_equipped_accessories(["hat:1", "hat:3", "hat:4"])
+        assert p_fx._move_accessory_order("hat:1", 1) is True
+        assert p_fx._equipped_accessories() == ["hat:3", "hat:1", "hat:4"]
+        # 2-pass layer rendering: back -> pet -> front
+        p_fx._set_accessory_layer("hat:3", "back")
+        draw_seq = []
+        orig_draw = p_fx._draw_pet_hat
+        orig_bi = p_fx._render_builtin_frame
+        p_fx._render_builtin_frame = lambda k: type("B", (), {"getWidth": lambda s: 72, "getHeight": lambda s: 52})()
+        p_fx._draw_pet_hat = lambda c, w, h, layer=None: draw_seq.append(layer)
+        p_fx._render_frame(("open", 0, "normal", "stand", 0, False, None))
+        p_fx._draw_pet_hat = orig_draw
+        p_fx._render_builtin_frame = orig_bi
+        assert draw_seq == ["back", "front"], draw_seq
         # All-mascot tinting works for color > 0
         p_fx._cfg["color"] = 0
         assert p_fx._tint_palette(0xFF2F6DF6, 0xFF5C94FF, 0xFF1E4CC4)[0] == 0xFF2F6DF6

@@ -775,6 +775,8 @@ SANDBOX_CFG_KEYS = frozenset({
     "ai_daily_cap", "ai_resp_tokens", "ai_hist_msgs", "ai_msg_chars", "ai_chats_mem",
     "ai_allow_settings", "ai_allow_sandbox_cfg", "ai_perm_level", "agent_dir_max_mb",
     "perm_online_status", "perm_typing_read", "ai_memory_enabled", "ai_personalization",
+    "pers_from_likes", "pers_from_dislikes", "pers_from_length",
+    "pers_from_style_cmd", "pers_from_facts", "pers_from_skills",
 })
 # Уровни разрешений в чате (как в Antigravity: Request Review / Default / Auto / Turbo)
 AI_PERM_LEVEL_ITEMS = [
@@ -3610,8 +3612,8 @@ class PixelAiPlugin(BasePlugin):
             Header(text="Память и персонализация"),
             self._toggle("ai_memory_enabled", "Память агента",
                          "Запоминать факты и заметки о тебе", "msg_bot", True),
-            self._toggle("ai_personalization", "Персонализация по 👍/👎",
-                         "Выводы о стиле ответов через 10 с", "msg_reactions", True),
+            self._toggle("ai_personalization", "Персонализация (общая)",
+                         "Общий рубильник всех источников ниже", "msg_reactions", True),
             self._row("Сводка: что знает агент",
                       "Фактов: %d • выводов: %d" % (env_n, prefs_n),
                       "msg_info", fn=self._show_memory_summary),
@@ -3621,7 +3623,21 @@ class PixelAiPlugin(BasePlugin):
             self._row("Выводы по реакциям (%d)" % prefs_n,
                       "Чему научился по 👍 и 👎", "msg_reactions",
                       fn=self._show_prefs_panel),
-            Divider(text="Если поставить 👍 или 👎 и не убрать за 10 секунд, питомец сделает вывод о предпочтительном стиле ответов."),
+            Divider(),
+            Header(text="Источники персонализации"),
+            self._toggle("pers_from_likes", "По лайкам 👍",
+                         "Запоминать удачный стиль через 10 с", "msg_reactions", True),
+            self._toggle("pers_from_dislikes", "По дизлайкам 👎",
+                         "Запоминать, чего избегать через 10 с", "msg_block", True),
+            self._toggle("pers_from_length", "По длине сообщений",
+                         "Подстраивать объём под твои фразы", "msg_discussion", True),
+            self._toggle("pers_from_style_cmd", "По «короче / подробнее»",
+                         "Авто-запоминание просьб о стиле", "msg_edit", True),
+            self._toggle("pers_from_facts", "По заметкам о тебе",
+                         "Учитывать факты из памяти в ответах", "msg_info", True),
+            self._toggle("pers_from_skills", "По скиллам (.md/.txt)",
+                         "Подключать твои файлы скиллов", "msg_view_file", True),
+            Divider(text="Любой источник персонализации можно отключить отдельно — или выключить всё сразу сверху."),
             self._row("Очистить всю память",
                       "Удалить факты, сводку и выводы 👍/👎", "msg_delete",
                       fn=self._clear_agent_memory, red=True),
@@ -3666,6 +3682,9 @@ class PixelAiPlugin(BasePlugin):
             "perm_location": 1, "perm_digest": 1, "perm_anim": 2,
             "perm_online_status": False, "perm_typing_read": False,
             "ai_memory_enabled": True, "ai_personalization": True,
+            "pers_from_likes": True, "pers_from_dislikes": True,
+            "pers_from_length": True, "pers_from_style_cmd": True,
+            "pers_from_facts": True, "pers_from_skills": True,
             "ui_theme": 0, "ui_accent": 0, "ui_bg_style": 1,
             "ui_bubble_style": 2, "ui_pet_bubble": 2, "ui_radius": 1, "ui_font": 1,
             "ui_blur_enabled": True, "low_end_mode": False,
@@ -4015,16 +4034,20 @@ class PixelAiPlugin(BasePlugin):
             total = len(env)
         return "remember: запомнил (всего заметок: %d)" % total
 
+    def _pers_source_on(self, key):
+        return bool(self._cfg.get("ai_personalization", True)) and bool(self._cfg.get(key, True))
+
     def _env_notes_text(self):
-        mem_on = bool(self._cfg.get("ai_memory_enabled", True))
-        pers_on = bool(self._cfg.get("ai_personalization", True))
-        if not mem_on and not pers_on:
+        mem_on = bool(self._cfg.get("ai_memory_enabled", True)) and self._pers_source_on("pers_from_facts")
+        like_on = self._pers_source_on("pers_from_likes")
+        dislike_on = self._pers_source_on("pers_from_dislikes")
+        if not mem_on and not like_on and not dislike_on:
             return ""
         try:
             with self._lock:
                 data = self._agent_data()
                 notes = list(data["env"]) if mem_on else []
-                prefs = list(data["prefs"]) if pers_on else []
+                prefs = list(data["prefs"]) if (like_on or dislike_on) else []
         except Exception as e:
             dbg_exc("env notes", e)
             return ""
@@ -4034,7 +4057,15 @@ class PixelAiPlugin(BasePlugin):
         if prefs:
             pref_lines = []
             for p in prefs[-12:]:
-                txt = p.get("text", "") if isinstance(p, dict) else str(p)
+                if isinstance(p, dict):
+                    v = int(p.get("vote", 1))
+                    if (v > 0 and not like_on) or (v < 0 and not dislike_on):
+                        continue
+                    txt = p.get("text", "")
+                else:
+                    if not like_on:
+                        continue
+                    txt = str(p)
                 if txt:
                     pref_lines.append(txt)
             if pref_lines:
@@ -4080,8 +4111,15 @@ class PixelAiPlugin(BasePlugin):
                 return "Давать более аккуратный и понятный код с кратким пояснением"
             return "Отвечать точнее по сути вопроса, избегая шаблонных фраз"
 
+    def _vote_source_allowed(self, vote):
+        if vote > 0:
+            return self._pers_source_on("pers_from_likes")
+        if vote < 0:
+            return self._pers_source_on("pers_from_dislikes")
+        return False
+
     def _learn_from_vote(self, entry, vote):
-        if not self._cfg.get("ai_personalization", True) or vote not in (1, -1):
+        if vote not in (1, -1) or not self._vote_source_allowed(vote):
             return None
         conclusion = self._infer_vote_preference(entry, vote)
         with self._lock:
@@ -4106,12 +4144,12 @@ class PixelAiPlugin(BasePlugin):
         """Ждёт 10 сек: если пользователь не убрал и не сменил реакцию 👍/👎, запоминает вывод."""
         gen = int(entry.get("_vote_gen", 0)) + 1
         entry["_vote_gen"] = gen
-        if vote not in (1, -1) or not self._cfg.get("ai_personalization", True):
+        if vote not in (1, -1) or not self._vote_source_allowed(vote):
             return None
         def _commit():
             if getattr(self, "_unloaded", False):
                 return
-            if not self._cfg.get("ai_personalization", True):
+            if not self._vote_source_allowed(vote):
                 return
             if entry.get("_vote_gen") != gen or entry.get("vote") != vote:
                 return
@@ -14252,6 +14290,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _skills_prompt_block(self):
         """Собирает активные скиллы пользователя в системный промпт (лимит 4000 симв.)."""
+        if not self._pers_source_on("pers_from_skills"):
+            return ""
         active = [s for s in self._skills_load() if s.get("enabled", True) and s.get("content")]
         if not active:
             return ""
@@ -16443,6 +16483,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _chat_style_note(self, text):
         """Пользователь написал «короче» или «подробнее» — запоминаем на этот чат."""
+        if not self._pers_source_on("pers_from_style_cmd"):
+            return
         low = " ".join(str(text or "").lower().split())
         if not low or len(low) > 60 or low.startswith("."):
             return
@@ -16461,12 +16503,16 @@ class PixelAiPlugin(BasePlugin):
 
     def _adapt_hint(self):
         """Строка для системного промпта в режиме «Авто»: просьба пользователя или длина его сообщений."""
+        if not self._cfg.get("ai_personalization", True):
+            return ""
         style = self._chat_style()
-        if style == "short":
+        if style == "short" and self._pers_source_on("pers_from_style_cmd"):
             return ("Пользователь просил отвечать короче: 1–3 предложения или компактный код, "
                     "без вступлений и итогов.")
-        if style == "long":
+        if style == "long" and self._pers_source_on("pers_from_style_cmd"):
             return "Пользователь просил отвечать подробнее: объясняй с причинами и примерами, код — с комментариями."
+        if not self._pers_source_on("pers_from_length"):
+            return ""
         lens = [len(str(entry.get("text") or "")) for entry in (getattr(self, "_chat_log", None) or [])[-12:]
                 if entry.get("role") == "user"]
         if len(lens) >= 3:
@@ -18134,10 +18180,10 @@ class PixelAiPlugin(BasePlugin):
                     if nv == 1:
                         self._change_bond(mood=2, affection=1)
                         self._notify("👍 Запомню стиль через 10 с (нажми ещё раз для отмены)"
-                                     if self._cfg.get("ai_personalization", True) else "Спасибо за оценку 👍")
+                                     if self._vote_source_allowed(1) else "Спасибо за оценку 👍")
                     elif nv == -1:
                         self._notify("👎 Учту через 10 с (нажми ещё раз для отмены)"
-                                     if self._cfg.get("ai_personalization", True) else "Оценка учтена 👎")
+                                     if self._vote_source_allowed(-1) else "Оценка учтена 👎")
                     else:
                         self._notify("Реакция снята — не запоминаю")
                 b_up[0] = _mini_act("👍", lambda _v: _vote(1), tint_sub=(vote_state["v"] != 1))

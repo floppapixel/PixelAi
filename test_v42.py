@@ -1620,10 +1620,26 @@ def test_runtime():
         p_mem._schedule_vote_learn(e_dis, -1, delay_s=0.0)
         assert len(p_mem._agent_count("prefs")) == 2
         assert "длинные" in p_mem._env_notes_text().lower()
-        # Remember + Memory summary + disable toggles + full clear
+        # Remember + Memory summary + per-source personalization toggles + disable toggles + full clear
         assert "запомнил" in p_mem._tool_remember({"text": "Пишу плагины для exteraGram"})
         sum_txt = p_mem._build_memory_summary_text()
         assert "exteraGram" in sum_txt and "Выводы по реакциям" in sum_txt
+        # Per-source: disable ONLY likes -> dislikes still active in prompt, likes hidden & won't learn!
+        p_mem._cfg["pers_from_likes"] = False
+        assert "короткие" not in p_mem._env_notes_text().lower()
+        assert "длинные" in p_mem._env_notes_text().lower()
+        assert p_mem._learn_from_vote({"text": "Тест"}, 1) is None
+        # Disable facts source while memory stays on -> facts hidden from prompt
+        p_mem._cfg["pers_from_facts"] = False
+        assert "exteraGram" not in p_mem._env_notes_text()
+        p_mem._cfg["pers_from_likes"] = True
+        p_mem._cfg["pers_from_facts"] = True
+        # Disable length adaptation -> _adapt_hint returns empty for short messages
+        p_mem._chat_log = [{"role": "user", "text": "ок"}, {"role": "user", "text": "да"}, {"role": "user", "text": "ага"}]
+        p_mem._chat_style = lambda: ""
+        assert "коротко" in p_mem._adapt_hint().lower()
+        p_mem._cfg["pers_from_length"] = False
+        assert p_mem._adapt_hint() == ""
         p_mem._cfg["ai_personalization"] = False
         assert "из реакций" not in p_mem._env_notes_text().lower()
         p_mem._cfg["ai_memory_enabled"] = False

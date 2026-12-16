@@ -663,7 +663,7 @@ NUM_SETTINGS = {
     "ui_blur_pct": ("int", 55, 0, 100, "Сила размытия Blur (%)"),
     "ui_alpha_pct": ("int", 18, 0, 85, "Прозрачность поверхностей (%)"),
     "ui_radius_pct": ("int", 65, 0, 100, "Скругление углов (%)"),
-    "agent_dir_max_mb": ("int", 50, 1, 2048, "Лимит папки агента, МБ"),
+    "agent_dir_max_mb": ("int", 50, 0, 2048, "Лимит папки, МБ (0=∞)"),
     "opt_sprite_cache": ("int", 32, 8, 64, "Кэш спрайтов (кадров)"),
     "opt_chat_render": ("int", 40, 10, 80, "Пузырей в окне чата"),
 }
@@ -2365,10 +2365,11 @@ class PixelAiPlugin(BasePlugin):
         raw = self.get_setting(key, None)
         text = str(raw).strip() if raw is not None and str(raw).strip() else str(spec[1])
         unit = " токенов" if key in ("ai_daily_cap", "ai_resp_tokens") else (
-            " сек" if key.endswith("_cd") or key == "ai_timeout" else "")
+            " МБ" if key == "agent_dir_max_mb" else (
+                " сек" if key.endswith("_cd") or key == "ai_timeout" else ""))
         sub = "От %s до %s%s" % (spec[2], spec[3], unit)
-        if key == "ai_daily_cap":
-            sub += ". 0 — без лимита"
+        if key in ("ai_daily_cap", "agent_dir_max_mb"):
+            sub += ". 0 — безлимит"
         return Input(key=key, text=spec[4], default=text, subtext=sub, icon=icon,
                      on_change=lambda v, k=key: self._on_num_change(k, v))
 
@@ -3526,7 +3527,7 @@ class PixelAiPlugin(BasePlugin):
             self._toggle("downloads_dir", "Сохранять в Download",
                          "Папка Загрузки на телефоне", "msg_download", True),
             self._row("Файлы питомца (%d)" % len(self._sandbox_list()),
-                      "Занято %s из %d МБ" % (self._fmt_bytes(self._sandbox_usage_bytes()), self._nget("agent_dir_max_mb")),
+                      "Занято %s / %s" % (self._fmt_bytes(self._sandbox_usage_bytes()), self._sandbox_limit_label()),
                       "msg_attach", fn=lambda: self._handle_ai_command(".ls", 0)),
             self._num_item("agent_dir_max_mb", "msg_folder"),
         ]
@@ -3534,7 +3535,7 @@ class PixelAiPlugin(BasePlugin):
     def _page_optimization(self):
         """Уровни оптимизации (1–3 + Свой), настройка эффектов, ОЗУ и лимит рабочей папки агента."""
         used_b = self._sandbox_usage_bytes()
-        cap_mb = self._nget("agent_dir_max_mb")
+        cap_lbl = self._sandbox_limit_label()
         return [
             Header(text="Уровень оптимизации"),
             Selector(key="opt_level", text="Режим",
@@ -3550,7 +3551,7 @@ class PixelAiPlugin(BasePlugin):
             Header(text="Папка агента и ОЗУ"),
             self._num_item("agent_dir_max_mb", "msg_folder"),
             self._row("Занято в папке агента",
-                      "%s из %d МБ • файлов: %d" % (self._fmt_bytes(used_b), cap_mb, len(self._sandbox_list())),
+                      "%s / %s • файлов: %d" % (self._fmt_bytes(used_b), cap_lbl, len(self._sandbox_list())),
                       "msg_attach", fn=lambda: self._handle_ai_command(".ls", 0)),
             self._row("Очистить кэш ОЗУ",
                       self._ram_brief(), "msg_clear", fn=self._flush_ram_now),
@@ -5654,10 +5655,10 @@ class PixelAiPlugin(BasePlugin):
 
     def _opt_brief(self):
         lvl = self._opt_level()
-        return "%s • папка %s / %d МБ" % (
+        return "%s • папка %s / %s" % (
             OPT_LEVEL_SHORT[lvl],
             self._fmt_bytes(self._sandbox_usage_bytes()),
-            self._nget("agent_dir_max_mb"),
+            self._sandbox_limit_label(),
         )
 
     def _ram_brief(self):
@@ -5755,8 +5756,8 @@ class PixelAiPlugin(BasePlugin):
         rows.append(("🗑 Очистить кэш ОЗУ сейчас\n" + self._ram_brief(),
                      lambda: (self._flush_ram_now(), self._close_panel(immediate=True))))
         self._show_list_panel("Уровень оптимизации", rows,
-                              "Папка агента: %s из %d МБ. Детальная настройка — в «Настройки → Оптимизация и память»." % (
-                                  self._fmt_bytes(self._sandbox_usage_bytes()), self._nget("agent_dir_max_mb")))
+                              "Папка агента: %s / %s. Детальная настройка — в «Настройки → Оптимизация и память»." % (
+                                  self._fmt_bytes(self._sandbox_usage_bytes()), self._sandbox_limit_label()))
 
     def _sensor_wanted(self):
         if not self._opt_profile()["sensor"]:
@@ -5934,7 +5935,12 @@ class PixelAiPlugin(BasePlugin):
         return total
 
     def _sandbox_limit_bytes(self):
-        return max(1, int(self._nget("agent_dir_max_mb"))) * 1024 * 1024
+        mb = int(self._nget("agent_dir_max_mb"))
+        return 0 if mb <= 0 else mb * 1024 * 1024
+
+    def _sandbox_limit_label(self):
+        mb = int(self._nget("agent_dir_max_mb"))
+        return "безлимит" if mb <= 0 else ("%d МБ" % mb)
 
     def _sandbox_write(self, name, content):
         self._sandbox_last_err = ""
@@ -5949,7 +5955,7 @@ class PixelAiPlugin(BasePlugin):
             old_sz = 0
         used = self._sandbox_usage_bytes()
         limit = self._sandbox_limit_bytes()
-        if (used - old_sz + new_sz) > limit:
+        if limit > 0 and (used - old_sz + new_sz) > limit:
             self._sandbox_last_err = (
                 "превышен лимит папки агента (%d МБ): сейчас занято %s, файл %s"
                 % (self._nget("agent_dir_max_mb"), self._fmt_bytes(used), self._fmt_bytes(new_sz))
@@ -18599,10 +18605,10 @@ class PixelAiPlugin(BasePlugin):
             "Лимит: %s из %s токенов • память %d сообщ. • ответ %d ток." % (
                 format(used, ","), format(cap, ","), self._nget("ai_hist_msgs"),
                 self._nget("ai_resp_tokens")),
-            "Сейчас: запущен %s • чат %s • питомец на экране %s • скрыт %s • пауза %s • состояние %s • опт=%s • папка=%s/%dМБ" % (
+            "Сейчас: запущен %s • чат %s • питомец на экране %s • скрыт %s • пауза %s • состояние %s • опт=%s • папка=%s/%s" % (
                 self._running, self._chat_dialog, self._pet is not None, self._incognito_hidden,
                 self._paused, self._state, OPT_LEVEL_SHORT[self._opt_level()],
-                self._fmt_bytes(self._sandbox_usage_bytes()), self._nget("agent_dir_max_mb")),
+                self._fmt_bytes(self._sandbox_usage_bytes()), self._sandbox_limit_label()),
             "Питомец: маскот %s • гравитация %s • y=%.0f • локал URL: %s • дайджест каналов: %d" % (
                 MASCOT_ITEMS[clamp(as_int(self._cfg.get("pet_mascot", 0), 0), 0, len(MASCOT_ITEMS) - 1)],
                 bool(self._cfg.get("gravity", False)), as_float(getattr(self, "_y", 0.0), 0.0),

@@ -1516,6 +1516,12 @@ def test_runtime():
         fail_w = p_opt._tool_write_file({"name": "big.txt", "content": "b" * 400})
         assert "лимит папки агента" in fail_w, fail_w
         assert not os.path.exists(os.path.join(sb_dir, "big.txt"))
+        # 0 MB = unlimited workspace quota
+        del p_opt._sandbox_limit_bytes
+        p_opt._cfg["agent_dir_max_mb"] = 0
+        assert p_opt._sandbox_limit_bytes() == 0 and p_opt._sandbox_limit_label() == "безлимит"
+        ok_unlim = p_opt._tool_write_file({"name": "big.txt", "content": "b" * 400})
+        assert "ок" in ok_unlim, ok_unlim
         print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Photo Picker+Google Photos, Unlimited Accessories+Layers, AI Skills & unified perms verified")
 
 

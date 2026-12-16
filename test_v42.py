@@ -1595,7 +1595,43 @@ def test_runtime():
         p_opt._chat_send = lambda t, shown=None: sent_plans.append((t, shown))
         p_opt._chat_proceed_plan("Система уведомлений")
         assert p_opt._task_profile() == 2 and len(sent_plans) == 1 and "Выполнить" in sent_plans[0][1]
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI verified")
+        # 33r. 10s delayed 👍/👎 reaction learning + dedicated Memory & Personalization tab + clear/disable
+        p_mem = make_instance(ns, tmpdir)
+        p_mem._cfg["ai_memory_enabled"] = True
+        p_mem._cfg["ai_personalization"] = True
+        assert len(p_mem._page_memory()) >= 7
+        # Cancel within window -> MUST NOT learn!
+        e_cancel = {"role": "bot", "text": "Очень короткий ответ!", "vote": 1}
+        t_c = p_mem._schedule_vote_learn(e_cancel, 1, delay_s=0.06)
+        e_cancel["vote"] = 0
+        p_mem._schedule_vote_learn(e_cancel, 0, delay_s=0.06)
+        if t_c is not None:
+            t_c.join(timeout=0.5)
+        assert len(p_mem._agent_count("prefs")) == 0, "Cancelled vote within 10s must NOT be saved!"
+        # Keep vote past delay -> learns conclusion & injects into prompt!
+        e_like = {"role": "bot", "text": "Кратко и чётко.", "vote": 1}
+        t_ok = p_mem._schedule_vote_learn(e_like, 1, delay_s=0.04)
+        if t_ok is not None:
+            t_ok.join(timeout=0.5)
+        assert len(p_mem._agent_count("prefs")) == 1
+        assert "короткие" in p_mem._env_notes_text().lower()
+        # Dislike on long wall of text -> learns concise preference
+        e_dis = {"role": "bot", "text": "Длинный текст " * 80, "vote": -1}
+        p_mem._schedule_vote_learn(e_dis, -1, delay_s=0.0)
+        assert len(p_mem._agent_count("prefs")) == 2
+        assert "длинные" in p_mem._env_notes_text().lower()
+        # Remember + Memory summary + disable toggles + full clear
+        assert "запомнил" in p_mem._tool_remember({"text": "Пишу плагины для exteraGram"})
+        sum_txt = p_mem._build_memory_summary_text()
+        assert "exteraGram" in sum_txt and "Выводы по реакциям" in sum_txt
+        p_mem._cfg["ai_personalization"] = False
+        assert "из реакций" not in p_mem._env_notes_text().lower()
+        p_mem._cfg["ai_memory_enabled"] = False
+        assert "выключена" in p_mem._tool_remember({"text": "не сохранится"})
+        assert p_mem._env_notes_text() == ""
+        p_mem._clear_agent_memory()
+        assert len(p_mem._agent_count("env")) == 0 and len(p_mem._agent_count("prefs")) == 0
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab verified")
 
 
 if __name__ == "__main__":

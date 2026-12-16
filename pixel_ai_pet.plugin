@@ -774,7 +774,7 @@ SANDBOX_CFG_KEYS = frozenset({
     "ai_watch", "ai_userlog", "digest_enabled", "digest_hour", "agent_paused",
     "ai_daily_cap", "ai_resp_tokens", "ai_hist_msgs", "ai_msg_chars", "ai_chats_mem",
     "ai_allow_settings", "ai_allow_sandbox_cfg", "ai_perm_level", "agent_dir_max_mb",
-    "perm_online_status", "perm_typing_read",
+    "perm_online_status", "perm_typing_read", "ai_memory_enabled", "ai_personalization",
 })
 # Уровни разрешений в чате (как в Antigravity: Request Review / Default / Auto / Turbo)
 AI_PERM_LEVEL_ITEMS = [
@@ -2471,6 +2471,9 @@ class PixelAiPlugin(BasePlugin):
             self._row("Скиллы AI (.md / .txt)",
                       self._skills_brief(),
                       "msg_view_file", fn=self._show_skills_manager),
+            self._row("Память и персонализация",
+                      self._memory_brief(),
+                      "msg_info", page=self._page_memory),
             self._row("Агент",
                       "Напом.: %d • черн.: %d • заметок: %d" % (
                           len(self._agent_count("reminders")), len(self._agent_count("drafts")),
@@ -3599,6 +3602,31 @@ class PixelAiPlugin(BasePlugin):
             self._num_item("opt_chat_render", "msg_discussion"),
         ]
 
+    def _page_memory(self):
+        """Отдельная вкладка «Память и персонализация»: сводка, заметки, выводы по 👍/👎, вкл/выкл и очистка."""
+        env_n = len(self._agent_count("env"))
+        prefs_n = len(self._agent_count("prefs"))
+        return [
+            Header(text="Память и персонализация"),
+            self._toggle("ai_memory_enabled", "Память агента",
+                         "Запоминать факты и заметки о тебе", "msg_bot", True),
+            self._toggle("ai_personalization", "Персонализация по 👍/👎",
+                         "Выводы о стиле ответов через 10 с", "msg_reactions", True),
+            self._row("Сводка: что знает агент",
+                      "Фактов: %d • выводов: %d" % (env_n, prefs_n),
+                      "msg_info", fn=self._show_memory_summary),
+            self._row("Заметки о тебе (%d)" % env_n,
+                      "Добавить или удалить вручную", "msg_edit",
+                      fn=self._show_env_panel),
+            self._row("Выводы по реакциям (%d)" % prefs_n,
+                      "Чему научился по 👍 и 👎", "msg_reactions",
+                      fn=self._show_prefs_panel),
+            Divider(text="Если поставить 👍 или 👎 и не убрать за 10 секунд, питомец сделает вывод о предпочтительном стиле ответов."),
+            self._row("Очистить всю память",
+                      "Удалить факты, сводку и выводы 👍/👎", "msg_delete",
+                      fn=self._clear_agent_memory, red=True),
+        ]
+
     def _page_reset(self):
         return [
             Header(text="Очистка и сброс"),
@@ -3637,6 +3665,7 @@ class PixelAiPlugin(BasePlugin):
             "perm_set_pet": 1, "perm_set_sandbox": 0, "perm_agent": 2,
             "perm_location": 1, "perm_digest": 1, "perm_anim": 2,
             "perm_online_status": False, "perm_typing_read": False,
+            "ai_memory_enabled": True, "ai_personalization": True,
             "ui_theme": 0, "ui_accent": 0, "ui_bg_style": 1,
             "ui_bubble_style": 2, "ui_pet_bubble": 2, "ui_radius": 1, "ui_font": 1,
             "ui_blur_enabled": True, "low_end_mode": False,
@@ -3818,9 +3847,11 @@ class PixelAiPlugin(BasePlugin):
         data.setdefault("reminders", [])
         data.setdefault("drafts", [])
         data.setdefault("env", [])
+        data.setdefault("prefs", [])
+        data.setdefault("summary", "")
         data.setdefault("chats", {})
         data.setdefault("seq", 0)
-        for key in ("reminders", "drafts", "env"):
+        for key in ("reminders", "drafts", "env", "prefs"):
             if not isinstance(data[key], list):
                 data[key] = []
         if not isinstance(data["chats"], dict):
@@ -3957,9 +3988,21 @@ class PixelAiPlugin(BasePlugin):
         self._sync_back_callback()
         self._bring_pet_to_front()
 
-    # --- заметки о среде ---
+    # --- заметки о среде, память и персонализация по 👍/👎 ---
+
+    def _memory_brief(self):
+        env_n = len(self._agent_count("env"))
+        prefs_n = len(self._agent_count("prefs"))
+        mem_on = bool(self._cfg.get("ai_memory_enabled", True))
+        pers_on = bool(self._cfg.get("ai_personalization", True))
+        if not mem_on and not pers_on:
+            return "Выключено • фактов: %d" % env_n
+        st = "вкл" if (mem_on and pers_on) else ("только память" if mem_on else "только 👍/👎")
+        return "Фактов: %d • выводов: %d • %s" % (env_n, prefs_n, st)
 
     def _tool_remember(self, action):
+        if not self._cfg.get("ai_memory_enabled", True):
+            return "remember: память агента выключена в настройках «Память и персонализация»"
         text = re.sub(r"\s+", " ", str(action.get("text") or "")).strip()[:200]
         if not text:
             return "remember: нужен параметр text"
@@ -3973,15 +4016,240 @@ class PixelAiPlugin(BasePlugin):
         return "remember: запомнил (всего заметок: %d)" % total
 
     def _env_notes_text(self):
+        mem_on = bool(self._cfg.get("ai_memory_enabled", True))
+        pers_on = bool(self._cfg.get("ai_personalization", True))
+        if not mem_on and not pers_on:
+            return ""
         try:
             with self._lock:
-                notes = list(self._agent_data()["env"])
+                data = self._agent_data()
+                notes = list(data["env"]) if mem_on else []
+                prefs = list(data["prefs"]) if pers_on else []
         except Exception as e:
             dbg_exc("env notes", e)
             return ""
-        if not notes:
-            return ""
-        return "Что я знаю о пользователе и его среде:\n- " + "\n- ".join(notes)[:700]
+        parts = []
+        if notes:
+            parts.append("Что я знаю о пользователе и его среде:\n- " + "\n- ".join(notes)[:600])
+        if prefs:
+            pref_lines = []
+            for p in prefs[-12:]:
+                txt = p.get("text", "") if isinstance(p, dict) else str(p)
+                if txt:
+                    pref_lines.append(txt)
+            if pref_lines:
+                parts.append("Предпочтения хозяина по стилю ответов (из реакций 👍/👎):\n- "
+                             + "\n- ".join(pref_lines)[:500])
+        return "\n".join(parts)
+
+    @staticmethod
+    def _infer_vote_preference(entry, vote):
+        """Формирует понятный вывод о предпочтительном стиле ответов на основе реакции 👍 (+1) / 👎 (-1)."""
+        text = str((entry or {}).get("text") or "").strip()
+        ln = len(text)
+        has_code = ("```" in text) or bool((entry or {}).get("code"))
+        has_plan = bool((entry or {}).get("plan"))
+        has_list = bool(re.search(r"(?:^|\n)\s*(?:[-•*]|\d+[.)])\s+", text))
+        emojis = len(re.findall(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", text))
+        if vote > 0:
+            if has_plan:
+                return "Нравятся пошаговые планы с чётким чеклистом"
+            if has_code and ln >= 300:
+                return "Нравятся подробные технические ответы с примерами кода"
+            if has_code:
+                return "Нравятся лаконичные ответы сразу с кодом"
+            if ln <= 240:
+                return "Предпочитает короткие и чёткие ответы без лишней воды"
+            if has_list:
+                return "Нравятся структурированные ответы со списками и пунктами"
+            if emojis >= 3:
+                return "Нравится живой дружелюбный тон с эмодзи"
+            if ln >= 650:
+                return "Нравятся подробные и развёрнутые объяснения"
+            return "Подходит естественный сбалансированный стиль ответов"
+        else:
+            if ln >= 650:
+                return "Не нравятся слишком длинные простыни текста — отвечать короче"
+            if emojis >= 3:
+                return "Не нравятся лишние эмодзи — держать более спокойный и деловой тон"
+            if has_list and ln >= 260:
+                return "Избегать перегруженных списков — формулировать проще и прямее"
+            if ln <= 140:
+                return "Слишком короткие ответы не подходят — объяснять чуть подробнее"
+            if has_code:
+                return "Давать более аккуратный и понятный код с кратким пояснением"
+            return "Отвечать точнее по сути вопроса, избегая шаблонных фраз"
+
+    def _learn_from_vote(self, entry, vote):
+        if not self._cfg.get("ai_personalization", True) or vote not in (1, -1):
+            return None
+        conclusion = self._infer_vote_preference(entry, vote)
+        with self._lock:
+            prefs = self._agent_data()["prefs"]
+            found = None
+            for item in prefs:
+                if isinstance(item, dict) and item.get("text") == conclusion:
+                    found = item
+                    break
+            if found is not None:
+                found["count"] = int(found.get("count", 1)) + 1
+                found["t"] = time.time()
+            else:
+                prefs.append({"text": conclusion, "vote": int(vote), "count": 1, "t": time.time()})
+                if len(prefs) > 25:
+                    del prefs[:-25]
+            self._agent_save()
+        dbg("ai", "vote learned (%+d): %s" % (vote, conclusion))
+        return conclusion
+
+    def _schedule_vote_learn(self, entry, vote, delay_s=10.0):
+        """Ждёт 10 сек: если пользователь не убрал и не сменил реакцию 👍/👎, запоминает вывод."""
+        gen = int(entry.get("_vote_gen", 0)) + 1
+        entry["_vote_gen"] = gen
+        if vote not in (1, -1) or not self._cfg.get("ai_personalization", True):
+            return None
+        def _commit():
+            if getattr(self, "_unloaded", False):
+                return
+            if not self._cfg.get("ai_personalization", True):
+                return
+            if entry.get("_vote_gen") != gen or entry.get("vote") != vote:
+                return
+            learned = self._learn_from_vote(entry, vote)
+            if learned:
+                self._notify("🧠 Запомнил предпочтение: %s" % learned[:70])
+        if delay_s <= 0:
+            _commit()
+            return None
+        t = threading.Timer(float(delay_s), _commit)
+        t.daemon = True
+        t.start()
+        return t
+
+    def _build_memory_summary_text(self):
+        mem_on = bool(self._cfg.get("ai_memory_enabled", True))
+        pers_on = bool(self._cfg.get("ai_personalization", True))
+        with self._lock:
+            data = self._agent_data()
+            notes = list(data["env"])
+            prefs = list(data["prefs"])
+            ai_sum = str(data.get("summary") or "").strip()
+        lines = [
+            "Статус: Память — %s • Персонализация (👍/👎) — %s" % (
+                "вкл" if mem_on else "выкл", "вкл" if pers_on else "выкл"),
+        ]
+        if ai_sum:
+            lines.append("\n✨ Общая сводка агента:\n" + ai_sum)
+        if notes:
+            lines.append("\n📌 Факты о тебе (%d):\n" % len(notes) + "\n".join("• " + n for n in notes))
+        else:
+            lines.append("\n📌 Факты о тебе: пока пусто.")
+        if prefs:
+            pl = []
+            for p in prefs:
+                if isinstance(p, dict):
+                    ico = "👍" if p.get("vote", 1) > 0 else "👎"
+                    cnt = int(p.get("count", 1))
+                    pl.append("%s %s%s" % (ico, p.get("text", ""), (" (×%d)" % cnt) if cnt > 1 else ""))
+                else:
+                    pl.append("• " + str(p))
+            lines.append("\n🎯 Выводы по реакциям (%d):\n" % len(prefs) + "\n".join(pl))
+        else:
+            lines.append("\n🎯 Выводы по реакциям: поставь 👍 или 👎 под ответом (и не убирай 10 с).")
+        return "\n".join(lines)
+
+    def _generate_ai_memory_summary(self):
+        with self._lock:
+            data = self._agent_data()
+            notes = list(data["env"])
+            prefs = [p.get("text", "") if isinstance(p, dict) else str(p) for p in data["prefs"]]
+        if not notes and not prefs:
+            self._notify("Память пока пуста — нечего обобщать")
+            return
+        if not self._active_api_key() and self._provider() != AI_PROVIDER_LOCAL:
+            offline = []
+            if notes:
+                offline.append("Знаю о тебе: " + "; ".join(notes[:6]) + ".")
+            if prefs:
+                offline.append("Стиль ответов: " + "; ".join(prefs[:5]) + ".")
+            with self._lock:
+                self._agent_data()["summary"] = " ".join(offline)
+                self._agent_save()
+            self._notify("Сводка собрана оффлайн ✓")
+            self._show_memory_summary()
+            return
+        self._notify("Собираю сводку памяти через AI…")
+        prompt = (
+            "Собери краткую и понятную сводку (3–5 предложений, на русском, обращаясь на «ты») о том, "
+            "что ты запомнил о пользователе и в каком стиле ему лучше отвечать.\n"
+            "Факты:\n" + ("\n".join("- " + n for n in notes) if notes else "(нет)") + "\n"
+            "Выводы из реакций:\n" + ("\n".join("- " + p for p in prefs) if prefs else "(нет)")
+        )
+        def work():
+            return self._ai_sync(prompt, max_tokens=260)
+        def done(res):
+            text = str(res or "").strip()
+            if not text:
+                self._notify("Не удалось собрать AI-сводку — проверь ключ")
+                return
+            with self._lock:
+                self._agent_data()["summary"] = text[:1000]
+                self._agent_save()
+            self._notify("Сводка памяти обновлена ✓")
+            self._show_memory_summary()
+        self._in_thread("PxMemSum", work, done)
+
+    def _show_memory_summary(self):
+        body = self._build_memory_summary_text()
+        self._show_panel("🧠 Что знает о тебе %s" % self._pet_name(), body, [
+            ("✨ Собрать общую сводку", lambda: (self._close_panel(immediate=True), self._generate_ai_memory_summary())),
+            ("📝 Заметки о тебе", lambda: (self._close_panel(immediate=True), self._show_env_panel())),
+            ("👍 Выводы по реакциям", lambda: (self._close_panel(immediate=True), self._show_prefs_panel())),
+            ("🗑 Очистить всю память", lambda: (self._close_panel(immediate=True), self._clear_agent_memory())),
+        ])
+
+    def _show_prefs_panel(self):
+        with self._lock:
+            prefs = list(self._agent_data()["prefs"])
+        rows = []
+        for idx, p in enumerate(prefs):
+            if isinstance(p, dict):
+                ico = "👍" if p.get("vote", 1) > 0 else "👎"
+                cnt = int(p.get("count", 1))
+                txt = "%s %s%s" % (ico, p.get("text", ""), (" (×%d)" % cnt) if cnt > 1 else "")
+            else:
+                txt = str(p)
+            rows.append(("🗑 " + txt[:72], lambda i=idx: self._pref_delete(i)))
+        if not rows:
+            rows.append(("✨ Пока нет выводов — ставь 👍/👎 под ответами", lambda: self._close_panel()))
+        else:
+            rows.append(("🗑 Очистить все выводы", self._clear_prefs_only))
+        self._show_list_panel("Выводы по реакциям 👍/👎", rows,
+                              "Нажми на любой вывод, чтобы удалить его. Вывод запоминается через 10 с, если не снять реакцию.")
+
+    def _pref_delete(self, index):
+        with self._lock:
+            prefs = self._agent_data()["prefs"]
+            if 0 <= index < len(prefs):
+                del prefs[index]
+                self._agent_save()
+        self._show_prefs_panel()
+
+    def _clear_prefs_only(self):
+        with self._lock:
+            self._agent_data()["prefs"] = []
+            self._agent_save()
+        self._notify("Выводы по реакциям очищены ✓")
+        self._show_prefs_panel()
+
+    def _clear_agent_memory(self):
+        with self._lock:
+            data = self._agent_data()
+            data["env"] = []
+            data["prefs"] = []
+            data["summary"] = ""
+            self._agent_save()
+        self._notify("Вся память и персонализация агента очищены ✓")
 
     def _show_env_panel(self):
         with self._lock:
@@ -12540,6 +12808,7 @@ class PixelAiPlugin(BasePlugin):
         "💻": ("msg_bot_commands", "msg_edit"),
         "🎓": ("msg_help", "msg_info"),
         "📋": ("msg_list", "msg_bot_commands"),
+        "👍": ("msg_reactions", "msg_smile"),
     }
 
     def _font(self, role="regular"):
@@ -12805,7 +13074,7 @@ class PixelAiPlugin(BasePlugin):
         "🕘": 0xFF636366, "⏱": 0xFF32ADE6, "⚙": 0xFF636366, "⏸": 0xFF636366, "❔": 0xFF2AABEE,
         "🔍": 0xFF2AABEE, "🔑": 0xFFF59E0B, "📊": 0xFF32ADE6, "👁": 0xFF34C759,
         "⌨️": 0xFF5856D6, "✨": 0xFFAF52DE, "🫧": 0xFF32ADE6, "⬜": 0xFF636366,
-        "✏️": 0xFFF59E0B, "⬇️": 0xFF32ADE6, "💻": 0xFF5856D6, "🎓": 0xFF2AABEE, "📋": 0xFF5856D6,
+        "✏️": 0xFFF59E0B, "⬇️": 0xFF32ADE6, "💻": 0xFF5856D6, "🎓": 0xFF2AABEE, "📋": 0xFF5856D6, "👍": 0xFF34C759,
     }
 
     def _tg26_group_card(self, context, rows):
@@ -17861,11 +18130,16 @@ class PixelAiPlugin(BasePlugin):
                         b_up[0].setTextColor(pal["accent"] if nv == 1 else pal["sub"])
                     if b_dn[0] is not None:
                         b_dn[0].setTextColor(as_java_color(0xFFE53935) if nv == -1 else pal["sub"])
+                    self._schedule_vote_learn(e, nv, delay_s=10.0)
                     if nv == 1:
                         self._change_bond(mood=2, affection=1)
-                        self._notify("Спасибо за оценку 👍")
+                        self._notify("👍 Запомню стиль через 10 с (нажми ещё раз для отмены)"
+                                     if self._cfg.get("ai_personalization", True) else "Спасибо за оценку 👍")
                     elif nv == -1:
-                        self._notify("Учту — можно переключить стиль или профиль 👎")
+                        self._notify("👎 Учту через 10 с (нажми ещё раз для отмены)"
+                                     if self._cfg.get("ai_personalization", True) else "Оценка учтена 👎")
+                    else:
+                        self._notify("Реакция снята — не запоминаю")
                 b_up[0] = _mini_act("👍", lambda _v: _vote(1), tint_sub=(vote_state["v"] != 1))
                 b_dn[0] = _mini_act("👎", lambda _v: _vote(-1), tint_sub=(vote_state["v"] != -1))
                 if vote_state["v"] == -1:
@@ -18438,6 +18712,7 @@ class PixelAiPlugin(BasePlugin):
             ("🔔 Напоминания: %d" % counts[0], lambda: (self._close_panel(), self._show_reminders_panel())),
             ("📝 Черновики: %d" % counts[1], lambda: (self._close_panel(), self._show_drafts_panel())),
             ("🧠 Среда: заметок %d" % counts[2], lambda: (self._close_panel(), self._show_env_panel())),
+            ("🧠 Сводка памяти и 👍/👎", lambda: (self._close_panel(), self._show_memory_summary())),
             ("🎨 Редактор спрайтов", lambda: (self._close_panel(), self._show_sprite_emotions())),
             ("🖌 Аксессуары и слои (%d)" % len(self._equipped_accessories()),
              lambda: (self._close_panel(), self._show_accessories_manager())),
@@ -20307,6 +20582,18 @@ class PixelAiPlugin(BasePlugin):
             ("🧠 Память чата (сообщений)", "%d сообщ. в контексте AI" % self._nget("ai_hist_msgs"),
              "память контекст история сообщений помнить hist",
              lambda: edit_num("ai_hist_msgs", "Сколько сообщений помнить (0–40)")),
+            ("🧠 Сводка памяти и персонализация", self._memory_brief(),
+             "память сводка персонализация реакции лайк дизлайк факты выводы очистить memory personalization",
+             lambda: (self._close_panel(immediate=True), self._show_memory_summary())),
+            ("🧠 Память агента (вкл/выкл)", "Сейчас: %s (заметки о тебе)" % on_off("ai_memory_enabled", True),
+             "память агента выключить включить заметки remember",
+             lambda: tog("ai_memory_enabled", "Память агента", True)),
+            ("👍 Персонализация по 👍/👎 (вкл/выкл)", "Сейчас: %s (выводы через 10 с)" % on_off("ai_personalization", True),
+             "персонализация реакции лайк дизлайк 10 сек выводы",
+             lambda: tog("ai_personalization", "Персонализация по 👍/👎", True)),
+            ("🗑 Очистить всю память агента", "Удалить факты, сводку и выводы 👍/👎",
+             "очистить память удалить сбросить факты выводы",
+             lambda: (self._clear_agent_memory(), self._build_settings_search(getattr(self, "_settings_q", "")))),
             ("🛡 Уровень прав чата (Antigravity)", AI_PERM_LEVEL_ITEMS[self._chat_perm_level()],
              "права разрешения чат турбо авто обзор review default auto turbo",
              lambda: (self._close_panel(immediate=True), self._show_chat_perm_picker())),

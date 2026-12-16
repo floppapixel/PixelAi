@@ -1053,7 +1053,21 @@ def _draw_tg_icon(draw, name, box, rgba):
     elif "secret" in n or "permission" in n:
         pts = [(cx, cy - s * 0.8), (cx + s * 0.65, cy - s * 0.45), (cx + s * 0.55, cy + s * 0.3), (cx, cy + s * 0.82), (cx - s * 0.55, cy + s * 0.3), (cx - s * 0.65, cy - s * 0.45)]
         draw.polygon(pts, outline=rgba, width=w)
-    elif "bot" in n or "settings" in n:
+    elif "settings" in n:
+        # Crisp 8-tooth gear icon (exteraGram Solar style)
+        r_in = s * 0.30
+        r_mid = s * 0.54
+        r_out = s * 0.78
+        for deg in range(0, 360, 45):
+            rad = math.radians(deg)
+            x_a = cx + math.cos(rad) * r_mid
+            y_a = cy + math.sin(rad) * r_mid
+            x_b = cx + math.cos(rad) * r_out
+            y_b = cy + math.sin(rad) * r_out
+            draw.line([(x_a, y_a), (x_b, y_b)], fill=rgba, width=max(3, w + 1))
+        draw.ellipse([cx - r_mid, cy - r_mid, cx + r_mid, cy + r_mid], outline=rgba, width=max(3, w + 1))
+        draw.ellipse([cx - r_in, cy - r_in, cx + r_in, cy + r_in], fill=(0, 0, 0, 0))
+    elif "bot" in n:
         r = s * 0.72
         draw.rounded_rectangle([cx - r, cy - r * 0.75, cx + r, cy + r * 0.75], radius=max(2, int(s * 0.28)), outline=rgba, width=w)
         er = max(2, int(s * 0.14))
@@ -1080,18 +1094,25 @@ def _draw_tg_icon(draw, name, box, rgba):
         draw.arc([cx - s * 0.55, cy - s * 0.75, cx + s * 0.55, cy + s * 0.35], 180, 360, fill=rgba, width=w)
         draw.line([(cx - s * 0.65, cy + s * 0.4), (cx + s * 0.65, cy + s * 0.4)], fill=rgba, width=w)
         draw.ellipse([cx - s * 0.15, cy + s * 0.45, cx + s * 0.15, cy + s * 0.75], fill=rgba)
-    elif "discussion" in n or "message" in n:
+    elif "chats" in n or "discussion" in n or "message" in n:
+        # Filled Telegram speech bubble (exteraGram Solar style)
         r = s * 0.72
-        draw.rounded_rectangle([cx - r, cy - r * 0.75, cx + r, cy + r * 0.55], radius=max(3, int(s * 0.35)), outline=rgba, width=w)
-        draw.polygon([(cx - r * 0.45, cy + r * 0.55), (cx - r * 0.7, cy + r * 0.9), (cx - r * 0.1, cy + r * 0.55)], fill=rgba)
-    elif "colors" in n or "palette" in n:
-        r = s * 0.75
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=rgba, width=w)
-        for dx, dy in [(-0.32, -0.25), (0.28, -0.28), (-0.28, 0.25)]:
-            dr = max(2, int(s * 0.14))
-            draw.ellipse([cx + dx * s - dr, cy + dy * s - dr, cx + dx * s + dr, cy + dy * s + dr], fill=rgba)
+        draw.rounded_rectangle([cx - r, cy - r * 0.72, cx + r, cy + r * 0.56], radius=max(4, int(s * 0.44)), fill=rgba)
+        draw.polygon([(cx - r * 0.48, cy + r * 0.42), (cx - r * 0.78, cy + r * 0.88), (cx - r * 0.08, cy + r * 0.52)], fill=rgba)
+    elif "theme" in n or "draw" in n or "colors" in n or "palette" in n:
+        # Paintbrush icon (Внешний вид — кисточка!)
+        bw = s * 0.62
+        # Bristles block (top)
+        draw.rounded_rectangle([cx - bw, cy - s * 0.78, cx + bw, cy - s * 0.05], radius=max(2, int(s * 0.18)), fill=rgba)
+        # Ferrule band + handle (bottom)
+        draw.rounded_rectangle([cx - s * 0.18, cy - s * 0.08, cx + s * 0.18, cy + s * 0.80], radius=max(2, int(s * 0.16)), fill=rgba)
     elif "channel" in n:
-        draw.polygon([(cx - s * 0.7, cy - s * 0.25), (cx + s * 0.55, cy - s * 0.65), (cx + s * 0.55, cy + s * 0.55), (cx - s * 0.7, cy + s * 0.2)], outline=rgba, width=w)
+        # Filled megaphone with 3 sound waves (Дайджест каналов)
+        draw.polygon([(cx - s * 0.72, cy - s * 0.24), (cx + s * 0.26, cy - s * 0.66), (cx + s * 0.26, cy + s * 0.56), (cx - s * 0.72, cy + s * 0.18)], fill=rgba)
+        draw.line([(cx - s * 0.46, cy + s * 0.16), (cx - s * 0.36, cy + s * 0.72)], fill=rgba, width=max(3, w + 1))
+        # 3 crisp sound waves on right
+        for dy in (-0.34, 0.0, 0.34):
+            draw.line([(cx + s * 0.48, cy + dy * s * 0.7), (cx + s * 0.80, cy + dy * s)], fill=rgba, width=max(2, w))
     elif "pip" in n or "customize" in n or "openin" in n:
         r = s * 0.72
         draw.rounded_rectangle([cx - r, cy - r * 0.72, cx + r, cy + r * 0.72], radius=3, outline=rgba, width=w)
@@ -1422,6 +1443,8 @@ def install_render_stubs():
             return types.SimpleNamespace(SRC_IN="SRC_IN")
         if "CubicBezierInterpolator" in name:
             return _CubicBezierInterpolator
+        if "ContextCompat" in name:
+            return types.SimpleNamespace(getDrawable=lambda ctx, rid: ctx.getResources().getDrawable(rid))
         if "R$drawable" in name:
             return types.SimpleNamespace()  # falls through to _SmartResources.getIdentifier so name is preserved
         return _Dummy

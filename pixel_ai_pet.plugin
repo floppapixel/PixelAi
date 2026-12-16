@@ -659,7 +659,8 @@ NUM_SETTINGS = {
     "fab_pos_x": ("int", 90, 0, 100, "Сдвиг X (%)"),
     "fab_pos_y": ("int", 82, 5, 95, "Сдвиг Y (%)"),
     "fab_alpha": ("int", 100, 30, 100, "Непрозрачность (%)"),
-    "ui_blur_pct": ("int", 55, 0, 100, "Сила Blur (%)"),
+    "ui_blur_pct": ("int", 55, 0, 100, "Сила размытия Blur (%)"),
+    "ui_alpha_pct": ("int", 18, 0, 85, "Прозрачность поверхностей (%)"),
     "ui_radius_pct": ("int", 65, 0, 100, "Скругление углов (%)"),
 }
 # Селекторы-числа: key -> (по умолчанию, мин, макс, подпись)
@@ -2051,6 +2052,7 @@ class PixelAiPlugin(BasePlugin):
     def _sync_back_callback(self):
         """Android 13–16 (API 33+): регистрирует OnBackInvokedCallback (PRIORITY_OVERLAY), пока открыт оверлей,
         и снимает его, когда все панели PixelAi закрыты — нативный жест Назад работает идеально."""
+        self._sync_backdrop_blur()
         try:
             if as_int(getattr(Build.VERSION, "SDK_INT", 0), 0) < 33:
                 return
@@ -2094,9 +2096,71 @@ class PixelAiPlugin(BasePlugin):
         except Exception as e:
             dbg("life", "back invoked reg skip: %s" % str(e)[:80])
 
+    def _sync_backdrop_blur(self, want_overlay=None):
+        """Настоящий аппаратный GPU-блюр Android 12–16 (RenderEffect.createBlurEffect) на живом фоне Telegram
+        под открытыми шторками/окнами PixelAi. Всегда сбрасывается при закрытии оверлеев и выгрузке плагина."""
+        if want_overlay is None:
+            want_overlay = self._has_open_overlay() and not getattr(self, "_unloaded", False)
+        act = self._current_activity()
+        prev_views = list(getattr(self, "_blurred_views", []) or [])
+        blur_on = bool(self._cfg.get("ui_blur_enabled", True))
+        blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
+        # Снимаем блюр, если нет открытых оверлеев, блюр выключен, или SDK < 31
+        if (not want_overlay) or (not blur_on) or blur_pct <= 0 or act is None:
+            if prev_views:
+                for v in prev_views:
+                    try:
+                        v.setRenderEffect(None)
+                    except Exception:
+                        pass
+                self._blurred_views = []
+            return
+        try:
+            if as_int(getattr(Build.VERSION, "SDK_INT", 0), 0) < 31:
+                return
+            decor = act.getWindow().getDecorView()
+            if decor is None:
+                return
+            own = {
+                getattr(self, "_pet", None), getattr(self, "_bubble", None),
+                getattr(self, "_fab", None), getattr(self, "_panel", None),
+                getattr(self, "_input_panel", None), getattr(self, "_chat_panel", None),
+                getattr(self, "_models_panel", None), getattr(self, "_pic_card", None),
+                getattr(self, "_editor_panel", None),
+            }
+            own.discard(None)
+            radius_px = max(1.0, float(AndroidUtilities.dp(24.0 * blur_pct / 100.0)))
+            re_cls = jclass("android.graphics.RenderEffect")
+            tile_clamp = jclass("android.graphics.Shader$TileMode").CLAMP
+            effect = re_cls.createBlurEffect(float(radius_px), float(radius_px), tile_clamp)
+            targets = []
+            cnt = int(decor.getChildCount() or 0)
+            for i in range(cnt):
+                ch = decor.getChildAt(i)
+                if ch is None or ch in own:
+                    continue
+                # Размываем только первый базовый контейнер контента Telegram (и его фоновые слои под нашими шторками)
+                if i == 0:
+                    try:
+                        ch.setRenderEffect(effect)
+                        targets.append(ch)
+                    except Exception:
+                        pass
+            # Если какой-то старый view выпал из targets — очищаем его
+            for old in prev_views:
+                if old not in targets:
+                    try:
+                        old.setRenderEffect(None)
+                    except Exception:
+                        pass
+            self._blurred_views = targets
+        except Exception as e:
+            dbg("ui", "render_effect blur skip: %s" % str(e)[:80])
+
     def on_plugin_unload(self):
         self._unloaded = True
         self._running = False
+        self._on_ui(lambda: self._sync_backdrop_blur(False))
         self._flush_progress(force=True)
         self._save_vitals(force=True)
         self._save_position(force=True)
@@ -2336,11 +2400,15 @@ class PixelAiPlugin(BasePlugin):
             self._row("Открыть чат с питомцем", "Вопросы, код, файлы, игры",
                       "msg_discussion", fn=self._open_full_chat),
             self._row("Стиль и тема UI",
-                      "%s • углы %d%% • Blur %s" % (
+                      "%s • углы %d%% • Blur %s • прозр. %d%%" % (
                           UI_THEME_ITEMS[clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, len(UI_THEME_ITEMS) - 1)].split(" ")[0],
                           self._nget("ui_radius_pct"),
-                          ("%d%%" % self._nget("ui_blur_pct")) if self._cfg.get("ui_blur_enabled", True) else "выкл"),
+                          ("%d%%" % self._nget("ui_blur_pct")) if self._cfg.get("ui_blur_enabled", True) else "выкл",
+                          self._nget("ui_alpha_pct")),
                       "msg_theme", page=self._page_ui_style),
+            self._row("Галерея для фото AI",
+                      self._gallery_pref_label(),
+                      "msg_photos", fn=self._show_gallery_app_picker),
             self._toggle("chat_button", "Кнопка чата внизу",
                          "Зажми в чате, чтобы перетащить", "msg_plus"),
             self._row("Позиция кнопки чата",
@@ -2415,9 +2483,10 @@ class PixelAiPlugin(BasePlugin):
                      default=clamp(as_int(self._cfg.get("ui_pet_bubble", 2), 2), 0, len(UI_PET_BUBBLE_ITEMS) - 1),
                      items=UI_PET_BUBBLE_ITEMS, icon="msg_discussion",
                      on_change=lambda v: self._on_cfg_change("ui_pet_bubble", clamp(as_int(v, 2), 0, len(UI_PET_BUBBLE_ITEMS) - 1))),
-            self._toggle("ui_blur_enabled", "Эффект Blur (размытие)",
-                         "Полупрозрачность шторок, капсул и облачка", "msg_photo_settings", True),
+            self._toggle("ui_blur_enabled", "Настоящий Blur (GPU)",
+                         "Размытие фона за окнами (Android 12+)", "msg_photo_settings", True),
             self._num_item("ui_blur_pct", "msg_photo_settings"),
+            self._num_item("ui_alpha_pct", "msg_photo_settings"),
             Selector(key="ui_radius", text="Скругление (пресет)",
                      default=clamp(as_int(self._cfg.get("ui_radius", 1), 1), 0, len(UI_RADIUS_ITEMS) - 1),
                      items=UI_RADIUS_ITEMS, icon="msg_photo_settings",
@@ -8814,8 +8883,7 @@ class PixelAiPlugin(BasePlugin):
             shown = text if len(text) <= BUBBLE_SHORT else text[:BUBBLE_SHORT - 1] + "…"
             pal = self._ui_palette()
             b_style = clamp(as_int(self._cfg.get("ui_pet_bubble", 2), 2), 0, 2)
-            blur_on = bool(self._cfg.get("ui_blur_enabled", True))
-            blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
+            alpha_pct = clamp(self._nget("ui_alpha_pct"), 0, 85)
             b_rad = max(4, pal["radius"])
             bg = GradientDrawable()
             if b_style == 1:
@@ -8826,12 +8894,13 @@ class PixelAiPlugin(BasePlugin):
                     self._bubble.setTypeface(Typeface.MONOSPACE)
                 except Exception:
                     pass
-            elif b_style == 2 and blur_on and blur_pct > 0:
+            elif b_style == 2:
                 bg.setCornerRadius(float(AndroidUtilities.dp(b_rad)))
-                ba = clamp(int(255 - 115 * blur_pct / 100.0), 130, 248)
+                eff_a = max(alpha_pct, 18) if bool(self._cfg.get("ui_blur_enabled", True)) else alpha_pct
+                ba = clamp(int(255 * (1.0 - eff_a / 100.0)), 60, 255)
                 base_rgb = 0x161820 if pal["dark"] else 0xF4F6FA
                 bg.setColor(as_java_color((ba << 24) | base_rgb))
-                bg.setStroke(max(1, AndroidUtilities.dp(1)), as_java_color(0x2EFFFFFF if pal["dark"] else 0x1C000000))
+                bg.setStroke(max(1, AndroidUtilities.dp(1)), as_java_color(0x32FFFFFF if pal["dark"] else 0x1E000000))
                 try:
                     self._bubble.setTypeface(Typeface.DEFAULT)
                 except Exception:
@@ -11395,15 +11464,16 @@ class PixelAiPlugin(BasePlugin):
         b_style = clamp(as_int(self._cfg.get("ui_bubble_style", 2), 2), 0, 2)
         blur_on = bool(self._cfg.get("ui_blur_enabled", True))
         blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
+        alpha_pct = clamp(self._nget("ui_alpha_pct"), 0, 85)
         rad_pct = clamp(self._nget("ui_radius_pct"), 0, 100)
         radius = int(round(28.0 * rad_pct / 100.0))
         font_delta = (-1.5, 0.0, 2.0)[font_idx]
         custom_acc = bool(str(self.get_setting("ui_accent_hex", "") or "").strip()) or as_int(self._cfg.get("ui_accent", 0), 0) != 0
         acc_int = self._ui_accent_rgb()
-        def _apply_blur(argb, strength=1.0):
-            if not blur_on or blur_pct <= 0:
+        def _apply_opacity(argb, strength=1.0):
+            if alpha_pct <= 0:
                 return (argb & 0xFFFFFF) | 0xFF000000
-            a = clamp(int(255 - 105 * (blur_pct / 100.0) * strength), 135, 252)
+            a = clamp(int(255.0 * (1.0 - (alpha_pct / 100.0) * strength)), 48, 255)
             return (argb & 0xFFFFFF) | (a << 24)
 
         if theme == 0:
@@ -11449,11 +11519,11 @@ class PixelAiPlugin(BasePlugin):
                 "native_tg": True, "glass": False, "dark": not is_light,
                 "radius": radius, "fd": font_delta, "bg_style": bg_style, "b_style": b_style,
                 "scrim": as_java_color(0x5A000000 if is_light else 0x7A000000),
-                "canvas": as_java_color(canvas_int),
-                "sheet": as_java_color(_apply_blur(sheet_int, 0.55) if (blur_on and blur_pct > 0) else sheet_int),
-                "card": as_java_color(_apply_blur(card_int, 0.45) if (blur_on and blur_pct > 0) else card_int),
-                "pill": as_java_color(_apply_blur(pill_int, 0.65) if (blur_on and blur_pct > 0) else pill_int),
-                "blur_on": blur_on, "blur_pct": blur_pct, "rad_pct": rad_pct,
+                "canvas": as_java_color(_apply_opacity(canvas_int, 0.65) if (alpha_pct > 0 and blur_on and blur_pct > 0) else canvas_int),
+                "sheet": as_java_color(_apply_opacity(sheet_int, 0.85) if alpha_pct > 0 else sheet_int),
+                "card": as_java_color(_apply_opacity(card_int, 0.70) if alpha_pct > 0 else card_int),
+                "pill": as_java_color(_apply_opacity(pill_int, 0.90) if alpha_pct > 0 else pill_int),
+                "blur_on": blur_on, "blur_pct": blur_pct, "alpha_pct": alpha_pct, "rad_pct": rad_pct,
                 "input_bg": as_java_color(input_int),
                 "surface_alt": as_java_color(surf_alt),
                 "header": as_java_color(header_int),
@@ -11628,7 +11698,7 @@ class PixelAiPlugin(BasePlugin):
         "🎨": ("msg_theme", "msg_photo_draw", "msg_colors"),
         "🖌": ("msg_photo_draw", "msg_theme", "msg_colors"),
         "📰": ("msg_channel_filled", "msg_channel", "msg_list"),
-        "🖼": ("msg_photo_settings", "msg_photos"),
+        "🖼": ("msg_photos", "msg_gallery", "msg_photo_settings"),
         "🪑": ("msg_emoji_cat", "msg_smile"),
         "🪙": ("msg_stats", "msg_gift_premium"),
         "🎮": ("msg_reactions", "msg_emoji_cat"),
@@ -16016,26 +16086,135 @@ class PixelAiPlugin(BasePlugin):
         self._chat_send("Кратко перескажи, о чём переписка в открытом чате, и предложи, что ответить:\n"
                         + context, shown="💬 Перескажи открытый чат и предложи ответ")
 
-    def _scan_recent_images(self, limit=24):
-        """Ищет последние фото на телефоне (Камера, Telegram, Загрузки) для отправки vision-моделям."""
+    def _window_mode_btn(self, context, full, fn, size_dp=36, color=None):
+        """Чистая векторная кнопка-квадрат (окно ↔ полный экран): рисуется напрямую на Canvas (толщина 1.8dp),
+        чтобы ни один икон-пак не подменил её на глазик или ползунки."""
+        pal = self._ui_palette()
+        tint = color if color is not None else pal["header_icon"]
+        btn = ImageView(context)
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE)
+        try:
+            sz = AndroidUtilities.dp(20)
+            bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+            cv = Canvas(bmp)
+            p = Paint(1)
+            p.setColor(jint(as_java_color(tint)))
+            p.setStyle(Paint.Style.STROKE)
+            sw_px = float(max(2, AndroidUtilities.dp(1.8)))
+            p.setStrokeWidth(sw_px)
+            m = sw_px + float(AndroidUtilities.dp(1.5))
+            r = float(AndroidUtilities.dp(3.5))
+            try:
+                rf = jclass("android.graphics.RectF")(m, m, float(sz) - m, float(sz) - m)
+                cv.drawRoundRect(rf, r, r, p)
+                if full:
+                    # Мини-окно в правом нижнем углу квадрата (свернуть в плавающее окно)
+                    pf = Paint(1)
+                    pf.setColor(jint(as_java_color(tint)))
+                    pf.setStyle(Paint.Style.FILL)
+                    in_l = float(sz) * 0.48
+                    in_t = float(sz) * 0.48
+                    in_r = float(sz) - m - sw_px * 0.9
+                    in_b = float(sz) - m - sw_px * 0.9
+                    rf2 = jclass("android.graphics.RectF")(in_l, in_t, in_r, in_b)
+                    cv.drawRoundRect(rf2, float(AndroidUtilities.dp(1.5)), float(AndroidUtilities.dp(1.5)), pf)
+            except Exception:
+                # Фолбэк для mock Canvas в тестах
+                cv.drawRect(m, m, float(sz) - m, float(sz) - m, p)
+            btn.setImageBitmap(bmp)
+            pad = AndroidUtilities.dp(max(5, (size_dp - 20) // 2))
+            btn.setPadding(pad, pad, pad, pad)
+        except Exception:
+            pass
+        rip = self._ripple_selector(None, circle=True)
+        btn.setBackground(rip if rip is not None else as_java_color(0x00000000))
+        btn.setClickable(True)
+        btn.setOnClickListener(self._keep_listener(ClickProxy(lambda v: (
+            self._anim_tap_bounce(v), self._try("кнопка окно", fn)))))
+        return btn
+
+    def _scan_recent_images(self, limit=36, album="recent"):
+        """Загружает недавние фото через Android MediaStore (как папка «Недавние» в Telegram/Google Фото)
+        с фолбэком на файловую систему. Возвращает список (mtime, path_or_uri, name, bucket)."""
+        album = str(album or "recent").lower()
+        found = []
+        seen = set()
+
+        def _match_album(bucket, path_str):
+            if album == "recent":
+                return True
+            low = (str(bucket or "") + " " + str(path_str or "")).lower()
+            if album == "screenshots":
+                return "screen" in low or "скрин" in low
+            if album == "camera":
+                return "camera" in low or "dcim" in low
+            if album == "download":
+                return "download" in low or "telegram" in low
+            return True
+
+        # 1. Нативный Android MediaStore.Images.Media (настоящая папка «Недавние» на Android 10–16!)
+        try:
+            act = self._current_activity()
+            if act is not None:
+                cr = act.getContentResolver()
+                ms_img = jclass("android.provider.MediaStore$Images$Media")
+                c_uris = jclass("android.content.ContentUris")
+                uri_ext = ms_img.EXTERNAL_CONTENT_URI
+                proj = jarray(jclass("java.lang.String"))([
+                    "_id", "_display_name", "_data", "date_added", "bucket_display_name",
+                ])
+                cur = cr.query(uri_ext, proj, None, None, "date_added DESC")
+                if cur is not None:
+                    try:
+                        while cur.moveToNext() and len(found) < limit * 2:
+                            rid = int(cur.getLong(0))
+                            fn = str(cur.getString(1) or ("IMG_%d.jpg" % rid))
+                            data_p = str(cur.getString(2) or "")
+                            mt = float(cur.getLong(3) or 0)
+                            bucket = str(cur.getString(4) or "")
+                            if not _match_album(bucket, data_p):
+                                continue
+                            content_uri = str(c_uris.withAppendedId(uri_ext, rid))
+                            ref = data_p if (data_p and os.path.isfile(data_p)) else content_uri
+                            if ref in seen:
+                                continue
+                            seen.add(ref)
+                            found.append((mt, ref, fn, bucket or "Недавние"))
+                            if len(found) >= limit:
+                                break
+                    finally:
+                        try:
+                            cur.close()
+                        except Exception:
+                            pass
+        except Exception as e:
+            dbg("img", "mediastore scan fallback: %s" % str(e)[:70])
+
+        if len(found) >= limit:
+            return found[:limit]
+
+        # 2. Файловый фолбэк (DCIM, Screenshots, Pictures, Telegram, Download)
         exts = (".jpg", ".jpeg", ".png", ".webp")
         roots = []
         try:
             ext = str(Environment.getExternalStorageDirectory().getAbsolutePath())
             roots.extend([
-                os.path.join(ext, "Pictures", "Telegram"),
+                os.path.join(ext, "DCIM", "Screenshots"),
+                os.path.join(ext, "Pictures", "Screenshots"),
                 os.path.join(ext, "DCIM", "Camera"),
-                os.path.join(ext, "Pictures"),
+                os.path.join(ext, "Pictures", "Telegram"),
                 os.path.join(ext, "Download"),
-                os.path.join(ext, "Telegram", "Telegram Images"),
+                os.path.join(ext, "Pictures"),
             ])
         except Exception:
             pass
-        roots.extend(["/sdcard/Pictures/Telegram", "/sdcard/DCIM/Camera", "/sdcard/Download", "/sdcard/Pictures"])
-        found = []
-        seen = set()
+        roots.extend(["/sdcard/DCIM/Screenshots", "/sdcard/Pictures/Screenshots",
+                      "/sdcard/DCIM/Camera", "/sdcard/Pictures/Telegram", "/sdcard/Download", "/sdcard/Pictures"])
         for folder in roots:
             if not folder or not os.path.isdir(folder):
+                continue
+            bname = os.path.basename(folder)
+            if not _match_album(bname, folder):
                 continue
             try:
                 for fn in os.listdir(folder):
@@ -16050,19 +16229,76 @@ class PixelAiPlugin(BasePlugin):
                         mt = os.path.getmtime(full)
                     except OSError:
                         mt = 0.0
-                    found.append((mt, full, fn))
+                    found.append((mt, full, fn, bname))
             except Exception:
                 continue
         found.sort(key=lambda x: -x[0])
         return found[:limit]
 
-    @staticmethod
-    def _encode_image_b64(path, max_dim=1024):
-        """Сжимает картинку в JPEG <= 1024px и кодирует в data:image/jpeg;base64,…"""
+    def _decode_thumb_bitmap(self, ref, target_px=180):
+        """Быстро декодирует превью-миниатюру с downsampling (inSampleSize) из файла или content:// URI."""
+        try:
+            bf = jclass("android.graphics.BitmapFactory")
+            opts_cls = jclass("android.graphics.BitmapFactory$Options")
+            sref = str(ref or "")
+            if sref.startswith("content://"):
+                act = self._current_activity()
+                if act is None:
+                    return None
+                cr = act.getContentResolver()
+                u = Uri.parse(sref)
+                opts = opts_cls()
+                opts.inJustDecodeBounds = True
+                ins = cr.openInputStream(u)
+                if ins is not None:
+                    try:
+                        bf.decodeStream(ins, None, opts)
+                    finally:
+                        ins.close()
+                w, h = int(opts.outWidth or 0), int(opts.outHeight or 0)
+                sample = 1
+                while max(w, h) // (sample * 2) >= target_px:
+                    sample *= 2
+                opts2 = opts_cls()
+                opts2.inSampleSize = sample
+                ins2 = cr.openInputStream(u)
+                if ins2 is not None:
+                    try:
+                        return bf.decodeStream(ins2, None, opts2)
+                    finally:
+                        ins2.close()
+                return None
+            opts = opts_cls()
+            opts.inJustDecodeBounds = True
+            bf.decodeFile(sref, opts)
+            w, h = int(opts.outWidth or 0), int(opts.outHeight or 0)
+            sample = 1
+            while max(w, h) // (sample * 2) >= target_px:
+                sample *= 2
+            opts2 = opts_cls()
+            opts2.inSampleSize = sample
+            return bf.decodeFile(sref, opts2)
+        except Exception:
+            return None
+
+    def _encode_image_b64(self, ref, max_dim=1024):
+        """Сжимает картинку (путь или content:// URI) в JPEG <= 1024px и кодирует в data:image/jpeg;base64,…"""
+        sref = str(ref or "")
         try:
             bf = jclass("android.graphics.BitmapFactory")
             baos_cls = jclass("java.io.ByteArrayOutputStream")
-            bmp = bf.decodeFile(str(path))
+            bmp = None
+            if sref.startswith("content://"):
+                act = self._current_activity()
+                if act is not None:
+                    ins = act.getContentResolver().openInputStream(Uri.parse(sref))
+                    if ins is not None:
+                        try:
+                            bmp = bf.decodeStream(ins)
+                        finally:
+                            ins.close()
+            else:
+                bmp = bf.decodeFile(sref)
             if bmp is not None:
                 w, h = int(bmp.getWidth()), int(bmp.getHeight())
                 if max(w, h) > max_dim and max(w, h) > 0:
@@ -16074,40 +16310,326 @@ class PixelAiPlugin(BasePlugin):
                 return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
         except Exception:
             pass
-        # Запасной вариант (чистый Python) для небольших файлов
-        with open(path, "rb") as handle:
-            raw = handle.read(2 * 1024 * 1024)
-        ext = os.path.splitext(str(path))[1].lower().lstrip(".")
-        mime = "image/png" if ext == "png" else ("image/webp" if ext == "webp" else "image/jpeg")
-        return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii"))
+        # Запасной вариант (чистый Python) для локальных файлов
+        if sref and not sref.startswith("content://"):
+            with open(sref, "rb") as handle:
+                raw = handle.read(2 * 1024 * 1024)
+            ext = os.path.splitext(sref)[1].lower().lstrip(".")
+            mime = "image/png" if ext == "png" else ("image/webp" if ext == "webp" else "image/jpeg")
+            return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii"))
+        return ""
 
-    def _chat_pick_image(self):
-        self._close_panel()
-        imgs = self._scan_recent_images(20)
-        rows = []
-        for mt, full, fn in imgs:
-            when = time.strftime("%d.%m %H:%M", time.localtime(mt)) if mt else ""
-            rows.append(("🖼 %s (%s)" % (fn[:32], when),
-                         lambda p=full, n=fn: self._chat_attach_image(p, n)))
-        if not rows:
-            self._notify("Не нашёл картинок в Галерее/Загрузках (проверь права на хранилище)")
+    # --- выбор установленной галереи (Google Фото / системная / любая установленная) ---
+
+    _GALLERY_REQ_CODE = 49173
+
+    def _list_gallery_apps(self):
+        """Находит все установленные на телефоне приложения-галереи (Google Фото, системная галерея и др.)."""
+        found = []
+        seen = set()
+        try:
+            act = self._current_activity()
+            if act is None:
+                return found
+            pm = act.getPackageManager()
+            for action in (Intent.ACTION_PICK, Intent.ACTION_GET_CONTENT):
+                try:
+                    it = Intent(action)
+                    it.setType("image/*")
+                    infos = pm.queryIntentActivities(it, 0)
+                    if infos is None:
+                        continue
+                    for ri in infos:
+                        ai = getattr(ri, "activityInfo", None)
+                        pkg = str(getattr(ai, "packageName", "") or "")
+                        if not pkg or pkg in seen:
+                            continue
+                        seen.add(pkg)
+                        lbl = str(ri.loadLabel(pm) or pkg)
+                        found.append((pkg, lbl))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # Google Фото поднимаем в начало списка для удобства
+        found.sort(key=lambda x: (0 if "google.android.apps.photos" in x[0] else 1, x[1].lower()))
+        return found
+
+    def _gallery_pref_label(self):
+        pkg = str(self.get_setting("gallery_app_pkg", "builtin") or "builtin").strip()
+        if not pkg or pkg == "builtin":
+            return "Встроенная (Недавние с превью)"
+        lbl = str(self.get_setting("gallery_app_label", "") or "").strip()
+        if lbl:
+            return lbl
+        if "google.android.apps.photos" in pkg:
+            return "Google Фото"
+        return pkg
+
+    def _ensure_gallery_result_hook(self):
+        if getattr(self, "_gallery_hooked", False):
             return
-        self._show_list_panel("🖼 Выбрать картинку для AI", rows,
-                              "Картинка уйдёт vision-модели вместе с твоим следующим сообщением.")
+        self._gallery_hooked = True
+        try:
+            plugin_ref = self
+            m = LaunchActivity.getClass().getDeclaredMethod(
+                "onActivityResult", jint, jint, Intent.getClass())
+            class _PxGalleryResultHook:
+                def after_hooked_method(self, param):
+                    try:
+                        req = int(param.args[0])
+                        res = int(param.args[1])
+                        data = param.args[2]
+                        if req != plugin_ref._GALLERY_REQ_CODE or res != -1 or data is None:
+                            return
+                        u = data.getData()
+                        if u is None:
+                            return
+                        suri = str(u)
+                        fn = "photo.jpg"
+                        try:
+                            act = plugin_ref._current_activity()
+                            if act is not None:
+                                cur = act.getContentResolver().query(u, None, None, None, None)
+                                if cur is not None:
+                                    try:
+                                        if cur.moveToFirst():
+                                            idx = cur.getColumnIndex("_display_name")
+                                            if idx >= 0:
+                                                fn = str(cur.getString(idx) or fn)
+                                    finally:
+                                        cur.close()
+                        except Exception:
+                            pass
+                        plugin_ref._chat_attach_image(suri, fn)
+                    except Exception as e:
+                        dbg_exc("gallery result", e)
+            self.hook_method(m, _PxGalleryResultHook())
+        except Exception as e:
+            dbg("img", "gallery hook skip: %s" % str(e)[:80])
+
+    def _open_external_gallery(self, pkg=None):
+        """Открывает Google Фото или выбранную установленную галерею для выбора картинки."""
+        act = self._current_activity()
+        if act is None:
+            return
+        self._close_panel(immediate=True)
+        self._ensure_gallery_result_hook()
+        try:
+            it = Intent(Intent.ACTION_PICK)
+            it.setType("image/*")
+            if pkg and pkg not in ("builtin", "system"):
+                it.setPackage(str(pkg))
+            try:
+                act.startActivityForResult(it, jint(self._GALLERY_REQ_CODE))
+                return
+            except Exception:
+                it2 = Intent(Intent.ACTION_GET_CONTENT)
+                it2.setType("image/*")
+                if pkg and pkg not in ("builtin", "system"):
+                    it2.setPackage(str(pkg))
+                act.startActivityForResult(it2, jint(self._GALLERY_REQ_CODE))
+        except Exception as e:
+            self._notify("Не удалось открыть галерею: %s" % str(e)[:70])
+            self._build_photo_picker("recent")
+
+    def _show_gallery_app_picker(self):
+        cur_pkg = str(self.get_setting("gallery_app_pkg", "builtin") or "builtin").strip()
+        apps = self._list_gallery_apps()
+        def pick(pkg, lbl):
+            self.set_setting("gallery_app_pkg", pkg)
+            self.set_setting("gallery_app_label", lbl)
+            self._notify("Галерея по умолчанию: %s ✓" % lbl)
+            self._close_panel(immediate=True)
+        rows = [
+            (("✓ " if cur_pkg == "builtin" else "🖼 ") + "Встроенная (Недавние с превью)\nБыстрая сетка 3×N прямо в чате",
+             lambda: pick("builtin", "Встроенная (Недавние с превью)")),
+            (("✓ " if cur_pkg == "system" else "📂 ") + "Системный выбор Android\nСпрашивать или открывать системную",
+             lambda: pick("system", "Системная галерея")),
+        ]
+        for pkg, lbl in apps:
+            rows.append((("✓ " if cur_pkg == pkg else "🖼 ") + "%s\n%s" % (lbl, pkg),
+                         lambda p=pkg, l=lbl: pick(p, l)))
+        if not any("google.android.apps.photos" in p for p, _ in apps):
+            rows.append(("🖼 Google Фото\ncom.google.android.apps.photos",
+                         lambda: pick("com.google.android.apps.photos", "Google Фото")))
+        self._show_list_panel("Галерея для фото AI", rows,
+                              "Установленных галерей найдено: %d. Выбери, что открывать при прикреплении фото." % len(apps))
+
+    def _chat_pick_image(self, force_builtin=False):
+        self._close_panel(immediate=True)
+        pref = str(self.get_setting("gallery_app_pkg", "builtin") or "builtin").strip()
+        if not force_builtin and pref and pref != "builtin":
+            self._open_external_gallery(pref)
+            return
+        self._on_ui(lambda: self._build_photo_picker("recent"))
+
+    def _build_photo_picker(self, album="recent"):
+        """Визуальная 3-колоночная галерея «Недавние» с асинхронными превью-миниатюрами и кнопкой внешней галереи."""
+        activity = self._current_activity()
+        if activity is None:
+            return
+        self._close_panel(immediate=True)
+        pal = self._ui_palette()
+        glass = bool(pal.get("glass"))
+        top_safe, bot_safe, sw, sh = self._safe_insets(activity)
+        root = self._overlay_root(activity, on_dismiss=self._close_panel)
+        card = LinearLayout(activity)
+        card.setOrientation(LinearLayout.VERTICAL)
+        card.setClickable(True)
+        card.setBackground(self._sheet_bg(floating=glass))
+        try:
+            card.setElevation(float(AndroidUtilities.dp(14)))
+        except Exception:
+            pass
+        pad = AndroidUtilities.dp(14)
+        card.setPadding(pad, 0, pad, AndroidUtilities.dp(12) if glass else (bot_safe + AndroidUtilities.dp(12)))
+        hbar, hlp = self._sheet_handle(activity, root=root, card=card, on_dismiss=self._close_panel)
+        card.addView(hbar, hlp)
+
+        # Заголовок + кнопка внешней галереи (Google Фото / выбор приложения) + крестик
+        hrow = LinearLayout(activity)
+        hrow.setOrientation(LinearLayout.HORIZONTAL)
+        hrow.setGravity(Gravity.CENTER_VERTICAL)
+        self._attach_sheet_drag(hrow, root, card, self._close_panel)
+        head = TextView(activity)
+        head.setText("Недавние фото")
+        self._typo(head, "sheet_title", pal["fd"])
+        head.setTextColor(pal["text"])
+        hrow.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
+        g_btn = self._make_button(activity, "Галерея", self._show_gallery_app_picker, small=True)
+        g_lp = LinearLayout.LayoutParams(-2, -2)
+        g_lp.rightMargin = AndroidUtilities.dp(6)
+        hrow.addView(g_btn, g_lp)
+        hrow.addView(self._nav_icon_btn(activity, "✕", self._close_panel, 38, bg=0, fg=pal["sub"],
+                                        icon=("msg_close", "ic_close_white"), icon_dp=20),
+                     LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
+        card.addView(hrow, LinearLayout.LayoutParams(-1, -2))
+
+        # Альбомы: Недавние / Скриншоты / Камера / Загрузки
+        alb_scroll = HorizontalScrollView(activity)
+        alb_scroll.setHorizontalScrollBarEnabled(False)
+        alb_row = LinearLayout(activity)
+        alb_row.setOrientation(LinearLayout.HORIZONTAL)
+        for akey, albl in (("recent", "Недавние"), ("screenshots", "Скриншоты"),
+                           ("camera", "Камера"), ("download", "Загрузки")):
+            ab = self._make_button(activity, albl, lambda k=akey: self._build_photo_picker(k),
+                                   accent=(album == akey), small=True)
+            ab.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6))
+            alp = LinearLayout.LayoutParams(-2, -2)
+            alp.rightMargin = AndroidUtilities.dp(6)
+            alb_row.addView(ab, alp)
+        alb_scroll.addView(alb_row, FrameLayout.LayoutParams(-2, -2))
+        as_lp = LinearLayout.LayoutParams(-1, -2)
+        as_lp.topMargin = AndroidUtilities.dp(8)
+        as_lp.bottomMargin = AndroidUtilities.dp(8)
+        card.addView(alb_scroll, as_lp)
+
+        imgs = self._scan_recent_images(30, album=album)
+        scroll = ScrollView(activity)
+        self._try("photo scroll", scroll.setVerticalScrollBarEnabled, False)
+        grid_box = LinearLayout(activity)
+        grid_box.setOrientation(LinearLayout.VERTICAL)
+        gap = AndroidUtilities.dp(5)
+        avail_w = max(AndroidUtilities.dp(240), sw - pad * 2 - AndroidUtilities.dp(4))
+        tile = max(AndroidUtilities.dp(72), int((avail_w - gap * 2) // 3))
+
+        if not imgs:
+            empty = TextView(activity)
+            empty.setText("В этой папке пока нет фото — нажми «Открыть Google Фото / Галерею» ниже.")
+            self._typo(empty, "row_sub", pal["fd"])
+            empty.setTextColor(pal["sub"])
+            empty.setGravity(Gravity.CENTER)
+            empty.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(28), AndroidUtilities.dp(12), AndroidUtilities.dp(28))
+            grid_box.addView(empty, LinearLayout.LayoutParams(-1, -2))
+        else:
+            targets = []
+            for row_i in range(0, len(imgs), 3):
+                row_ll = LinearLayout(activity)
+                row_ll.setOrientation(LinearLayout.HORIZONTAL)
+                chunk = imgs[row_i:row_i + 3]
+                for ci, item in enumerate(chunk):
+                    _mt, ref, fn = item[0], item[1], item[2]
+                    cell = FrameLayout(activity)
+                    cell.setBackground(self._round_bg(pal["surface_alt"], 10))
+                    try:
+                        cell.setClipToOutline(True)
+                    except Exception:
+                        pass
+                    iv = ImageView(activity)
+                    iv.setScaleType(ImageView.ScaleType.CENTER_CROP)
+                    cell.addView(iv, FrameLayout.LayoutParams(tile, tile))
+                    cell.setClickable(True)
+                    cell.setOnClickListener(self._keep_listener(
+                        ClickProxy(lambda v, r=ref, n=fn: (self._anim_tap_bounce(v), self._chat_attach_image(r, n))), "ui"))
+                    clp = LinearLayout.LayoutParams(tile, tile)
+                    if ci < 2:
+                        clp.rightMargin = gap
+                    row_ll.addView(cell, clp)
+                    targets.append((iv, ref))
+                rlp = LinearLayout.LayoutParams(-1, -2)
+                rlp.bottomMargin = gap
+                grid_box.addView(row_ll, rlp)
+
+            # Асинхронная подгрузка настоящих миниатюр без фризов UI
+            gen = getattr(self, "_thumb_gen", 0) + 1
+            self._thumb_gen = gen
+            def _load_thumbs():
+                for iv, ref in targets:
+                    if getattr(self, "_thumb_gen", 0) != gen or self._panel is not root:
+                        break
+                    bmp = self._decode_thumb_bitmap(ref, max(120, min(220, tile)))
+                    if bmp is not None:
+                        self._on_ui(lambda v=iv, b=bmp: v.setImageBitmap(b))
+            try:
+                threading.Thread(target=_load_thumbs, name="PxThumbs", daemon=True).start()
+            except Exception:
+                pass
+
+        scroll.addView(grid_box, FrameLayout.LayoutParams(-1, -2))
+        max_h = int(min(self._dp(400), max(self._dp(200), (sh - top_safe - bot_safe) * 0.50)))
+        card.addView(scroll, LinearLayout.LayoutParams(-1, max_h))
+
+        # Кнопка «Открыть Google Фото / другую галерею» внизу
+        apps = self._list_gallery_apps()
+        g_pkg = next((p for p, _ in apps if "google.android.apps.photos" in p), apps[0][0] if apps else None)
+        g_lbl = "Открыть Google Фото" if (g_pkg and "google.android.apps.photos" in g_pkg) else "Открыть внешнюю галерею"
+        ext_btn = self._make_button(activity, g_lbl, lambda p=g_pkg: self._open_external_gallery(p), accent=False)
+        elp = LinearLayout.LayoutParams(-1, -2)
+        elp.topMargin = AndroidUtilities.dp(8)
+        card.addView(ext_btn, elp)
+
+        lp = FrameLayout.LayoutParams(-1, -2)
+        lp.gravity = Gravity.BOTTOM
+        if glass:
+            margin = AndroidUtilities.dp(12)
+            lp.setMargins(margin, top_safe + AndroidUtilities.dp(24), margin, bot_safe + AndroidUtilities.dp(10))
+        else:
+            lp.setMargins(0, top_safe + AndroidUtilities.dp(24), 0, 0)
+        root.addView(card, lp)
+        activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
+        self._panel = root
+        self._anim_sheet_in(root, card)
+        self._sync_back_callback()
+        self._bring_pet_to_front()
 
     def _chat_attach_image(self, path, name):
-        self._close_panel()
+        self._close_panel(immediate=True)
         self._notify("Подготавливаю %s…" % name)
         def work():
-            return self._encode_image_b64(path), ""
+            thumb = self._decode_thumb_bitmap(path, 160)
+            url = self._encode_image_b64(path)
+            return (url, thumb), ""
         def done(res):
-            url, err = res if isinstance(res, tuple) and len(res) == 2 else ("", str(res))
+            pair, err = res if isinstance(res, tuple) and len(res) == 2 else (("", None), str(res))
+            url, thumb = pair if isinstance(pair, tuple) else ("", None)
             if err or not url:
                 self._notify("Не удалось прочитать картинку: %s" % err[:100])
                 return
             self._chat_pending_image = (name, url)
+            self._chat_pending_thumb = thumb
             self._chat_img_pill_refresh()
-            self._notify("🖼 Фото прикреплено: %s — напиши вопрос и отправь" % name)
+            self._notify("Фото готово к отправке: %s ✓" % name)
         self._in_thread("PxImgEnc", work, done)
 
     def _chat_img_pill_refresh(self):
@@ -16116,11 +16638,23 @@ class PixelAiPlugin(BasePlugin):
             return
         pill = widgets["img_pill"]
         pend = getattr(self, "_chat_pending_image", None)
+        thumb = getattr(self, "_chat_pending_thumb", None)
         if pend:
-            pill.setText("🖼 Фото: %s  ✕" % pend[0][:28])
+            if "img_thumb" in widgets and widgets["img_thumb"] is not None:
+                if thumb is not None:
+                    widgets["img_thumb"].setImageBitmap(thumb)
+                    widgets["img_thumb"].setVisibility(View.VISIBLE)
+                else:
+                    widgets["img_thumb"].setVisibility(View.GONE)
+            if "img_name" in widgets and widgets["img_name"] is not None:
+                widgets["img_name"].setText(str(pend[0])[:32])
+            elif hasattr(pill, "setText"):
+                pill.setText("Фото: %s  ×" % pend[0][:28])
             pill.setVisibility(View.VISIBLE)
         else:
-            pill.setText("")
+            self._chat_pending_thumb = None
+            if hasattr(pill, "setText"):
+                pill.setText("")
             pill.setVisibility(View.GONE)
 
     def _chat_attach_menu(self):
@@ -16986,11 +17520,9 @@ class PixelAiPlugin(BasePlugin):
             act_pill.setElevation(float(AndroidUtilities.dp(3)))
         except Exception:
             pass
-        act_pill.addView(self._nav_icon_btn(
-            activity, "❐" if full else "⛶",
-            (self._open_mini_chat if full else self._open_full_chat), 36, bg=0, fg=pal["header_icon"],
-            icon=("msg_mini_customize", "msg_openin", "msg_pip") if not full else ("msg_pip", "msg_view_file"), icon_dp=19),
-            LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(42)))
+        act_pill.addView(self._window_mode_btn(
+            activity, full, (self._open_mini_chat if full else self._open_full_chat), 38, color=pal["header_icon"]),
+            LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
         act_pill.addView(self._nav_icon_btn(
             activity, "✎", self._chat_new, 36, bg=0, fg=pal["header_icon"],
             icon=("msg_edit", "floating_pencil"), icon_dp=19),
@@ -17024,14 +17556,43 @@ class PixelAiPlugin(BasePlugin):
         tlp.setMargins(AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10), AndroidUtilities.dp(6))
         body.addView(typing, tlp)
 
-        img_pill = self._text_block(activity, "", pal["accent"], 12.0 + pal["fd"])
-        img_pill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6))
-        img_pill.setBackground(self._round_bg(pal["accent_soft"], 12))
-        img_pill.setClickable(True)
+        # Живое превью прикреплённой картинки прямо над полем ввода (миниатюра 46×46dp + имя + ✕)
+        img_pill = LinearLayout(activity)
+        img_pill.setOrientation(LinearLayout.HORIZONTAL)
+        img_pill.setGravity(Gravity.CENTER_VERTICAL)
+        img_pill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6))
+        img_pill.setBackground(self._round_bg(pal["pill"], 14, pal["rim"]))
         img_pill.setVisibility(View.GONE)
-        img_pill.setOnClickListener(self._keep_listener(
-            ClickProxy(lambda _v: (setattr(self, "_chat_pending_image", None), self._chat_img_pill_refresh())), "chat"))
-        iplp = LinearLayout.LayoutParams(-2, -2)
+        img_thumb = ImageView(activity)
+        img_thumb.setScaleType(ImageView.ScaleType.CENTER_CROP)
+        img_thumb.setBackground(self._round_bg(pal["surface_alt"], 8))
+        try:
+            img_thumb.setClipToOutline(True)
+        except Exception:
+            pass
+        it_lp = LinearLayout.LayoutParams(AndroidUtilities.dp(46), AndroidUtilities.dp(46))
+        it_lp.rightMargin = AndroidUtilities.dp(10)
+        img_pill.addView(img_thumb, it_lp)
+        img_col = LinearLayout(activity)
+        img_col.setOrientation(LinearLayout.VERTICAL)
+        img_name = TextView(activity)
+        self._typo(img_name, "row_title", 0.0)
+        img_name.setTextColor(pal["text"])
+        img_name.setSingleLine(True)
+        img_name.setEllipsize(TextUtils.TruncateAt.END)
+        img_col.addView(img_name, LinearLayout.LayoutParams(-1, -2))
+        img_sub = TextView(activity)
+        img_sub.setText("Фото готово к отправке AI")
+        self._typo(img_sub, "time", 0.0)
+        img_sub.setTextColor(pal["accent"])
+        img_col.addView(img_sub, LinearLayout.LayoutParams(-1, -2))
+        img_pill.addView(img_col, LinearLayout.LayoutParams(0, -2, 1.0))
+        img_x = self._nav_icon_btn(
+            activity, "✕",
+            lambda: (setattr(self, "_chat_pending_image", None), setattr(self, "_chat_pending_thumb", None), self._chat_img_pill_refresh()),
+            34, bg=0, fg=pal["sub"], icon=("msg_close", "ic_close_white"), icon_dp=18)
+        img_pill.addView(img_x, LinearLayout.LayoutParams(AndroidUtilities.dp(34), AndroidUtilities.dp(34)))
+        iplp = LinearLayout.LayoutParams(-1, -2)
         iplp.setMargins(AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10), AndroidUtilities.dp(6))
         body.addView(img_pill, iplp)
 
@@ -17125,6 +17686,7 @@ class PixelAiPlugin(BasePlugin):
 
         self._attach_chat(root, card, full, {
             "box": box, "scroll": scroll, "typing": typing, "img_pill": img_pill,
+            "img_thumb": img_thumb, "img_name": img_name,
             "title": title, "subtitle": subtitle,
             "edit": edit, "full": full, "send": send, "face": face})
         self._chat_img_pill_refresh()

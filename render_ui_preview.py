@@ -184,7 +184,20 @@ class MockCanvas:
         if self.draw is None:
             return
         rgba = argb_to_rgba(paint.color)
-        self.draw.rectangle([float(l), float(t), float(r) - 1, float(b) - 1], fill=rgba)
+        if paint.style == MockPaint.Style.STROKE:
+            self.draw.rectangle([float(l), float(t), float(r) - 1, float(b) - 1], outline=rgba, width=max(1, int(paint.stroke_width)))
+        else:
+            self.draw.rectangle([float(l), float(t), float(r) - 1, float(b) - 1], fill=rgba)
+
+    def drawRoundRect(self, rf, rx, ry, paint):
+        if self.draw is None:
+            return
+        rgba = argb_to_rgba(paint.color)
+        box = [float(rf.left), float(rf.top), float(rf.right) - 1, float(rf.bottom) - 1]
+        if paint.style == MockPaint.Style.STROKE:
+            self.draw.rounded_rectangle(box, radius=max(1, int(rx)), outline=rgba, width=max(1, int(paint.stroke_width)))
+        else:
+            self.draw.rounded_rectangle(box, radius=max(1, int(rx)), fill=rgba)
 
     def drawCircle(self, cx, cy, rad, paint):
         if self.draw is None:
@@ -1451,6 +1464,8 @@ def install_render_stubs():
             return _CubicBezierInterpolator
         if "ContextCompat" in name:
             return types.SimpleNamespace(getDrawable=lambda ctx, rid: ctx.getResources().getDrawable(rid))
+        if "RectF" in name:
+            return lambda l, t, r, b: types.SimpleNamespace(left=l, top=t, right=r, bottom=b)
         if "R$drawable" in name:
             return types.SimpleNamespace()  # falls through to _SmartResources.getIdentifier so name is preserved
         return _Dummy
@@ -1650,6 +1665,12 @@ def main():
             p._chat_log = saved_log
         capture("09_hero_empty_chat", "Hero + Bottom Chips", _cap_hero_bottom)
         capture("10_skills_manager", "AI Skills", lambda: p._show_skills_manager())
+        def _cap_photo_picker():
+            p._scan_recent_images = lambda limit=30, album="recent": [
+                (1700000000 - i * 60, f"/fake/IMG_{i}.jpg", f"IMG_2026_{i}.jpg", "Недавние") for i in range(9)
+            ]
+            p._build_photo_picker("recent")
+        capture("11_photo_picker", "Photo Picker", _cap_photo_picker)
 
         # Build combined contact sheet (4x2)
         if screens:

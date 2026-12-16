@@ -1346,7 +1346,21 @@ def test_runtime():
         # Unified permissions page contains both AI matrix and agent reading/incognito
         perm_page = p_fx._page_permissions()
         assert len(perm_page) >= 25
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, Blur/Radius %, 3 accessories+custom, all-mascot tint, digest clear, AI Skills & unified perms verified")
+        # 33m. Real GPU RenderEffect blur + separate opacity %, square window icon & MediaStore/gallery photo picker
+        assert "ui_alpha_pct" in ns["NUM_SETTINGS"] and "ui_blur_pct" in ns["NUM_SETTINGS"]
+        p_fx._cfg["ui_blur_enabled"] = True
+        p_fx._cfg["ui_blur_pct"] = 70
+        p_fx._cfg["ui_alpha_pct"] = 25
+        pal_g = p_fx._ui_palette()
+        assert pal_g["blur_pct"] == 70 and pal_g["alpha_pct"] == 25
+        p_fx._sync_backdrop_blur(False)
+        assert p_fx._window_mode_btn(None, True, lambda: None) is not None
+        assert p_fx._window_mode_btn(None, False, lambda: None) is not None
+        assert "Недавние" in p_fx._gallery_pref_label()
+        p_fx.set_setting("gallery_app_pkg", "com.google.android.apps.photos")
+        p_fx.set_setting("gallery_app_label", "Google Фото")
+        assert p_fx._gallery_pref_label() == "Google Фото"
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, square icon, Photo Picker+Google Photos, 3 accessories+custom, AI Skills & unified perms verified")
 
 
 if __name__ == "__main__":

@@ -1316,19 +1316,20 @@ def test_runtime():
         assert pal_b["radius"] == 14 and pal_b["blur_pct"] == 80
         p_fx._cfg["ui_blur_enabled"] = False
         assert p_fx._ui_palette()["blur_pct"] == 0
-        # Up to 3 accessories simultaneously + custom accessory
+        # Unlimited accessories simultaneously + custom accessory
         p_fx._save_equipped_accessories([])
         assert p_fx._toggle_accessory("hat:1", "Санта") is True
         assert p_fx._toggle_accessory("hat:3", "Корона") is True
         assert p_fx._toggle_accessory("hat:4", "Очки") is True
-        assert p_fx._toggle_accessory("hat:5", "Наушники") is False, "Max 3 accessories must be enforced!"
-        assert len(p_fx._equipped_accessories()) == 3
+        assert p_fx._toggle_accessory("hat:5", "Наушники") is True
+        assert p_fx._toggle_accessory("hat:8", "Шарфик") is True
+        assert len(p_fx._equipped_accessories()) == 5
         p_fx._custom_accessories_save({"Крылья": [[None] * 18 for _ in range(13)]})
         assert "Крылья" in p_fx._custom_accessories_dict()
         # Unified accessories entry (no duplicate slot 1) + accessory layers (front/back) & z-order
         look_items = p_fx._page_pet_look()
         assert len(look_items) == 10, len(look_items)
-        assert "слои" in p_fx._accessories_brief() or "0/3" in p_fx._accessories_brief()
+        assert "слои" in p_fx._accessories_brief() or "Нет" in p_fx._accessories_brief()
         assert "Аксессуар (слот 1)" not in open(PLUGIN_PATH, "r", encoding="utf-8").read()
         assert p_fx._accessory_layer("acc:Крылья") == "front"
         p_fx._set_accessory_layer("acc:Крылья", "back")

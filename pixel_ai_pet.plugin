@@ -8446,7 +8446,11 @@ class PixelAiPlugin(BasePlugin):
         if ts >= getattr(self, "_next_auto_game", 0.0):
             first = not getattr(self, "_next_auto_game", 0.0)
             self._next_auto_game = ts + random.uniform(600.0, 1200.0)   # раз в 10–20 минут
-            if not first and in_chat and self._cfg.get("game", True) and not self._coins:
+            hr_g = self._cached_hour(ts)
+            user_active = min(ts - self._last_interaction, ts - getattr(self, "_last_type_time", 0.0),
+                              ts - getattr(self, "_chat_enter", 0.0)) < 900.0
+            if (not first and in_chat and self._cfg.get("game", True) and not self._coins
+                    and not self._paused and not (hr_g >= 23 or hr_g < 7) and user_active):
                 self._auto_minigame()
                 return
 
@@ -16192,6 +16196,12 @@ class PixelAiPlugin(BasePlugin):
         self._open_chat(True)
 
     def _open_chat(self, full):
+        # Анти-дребезг: двойные/многократные тапы не перестраивают окно чата 10 раз подряд (фриз)
+        now = time.monotonic()
+        last = getattr(self, "_chat_open_at", (0.0, None))
+        if now - last[0] < 0.6 and last[1] == bool(full):
+            return
+        self._chat_open_at = (now, bool(full))
         self._on_ui(lambda: self._build_chat(bool(full)))
 
     def _open_unread(self):
@@ -16770,13 +16780,30 @@ class PixelAiPlugin(BasePlugin):
     def _ensure_gallery_result_hook(self):
         if getattr(self, "_gallery_hooked", False):
             return
-        if _GalleryResultHook is None or _find_class is None or not hasattr(self, "hook_method"):
+        if _GalleryResultHook is None or not hasattr(self, "hook_method"):
             dbg("img", "gallery hook unavailable (no MethodHook)")
             return
         hooked = False
+        act = self._current_activity()
+        loader = None
+        try:
+            loader = act.getClassLoader() if act is not None else None
+        except Exception:
+            loader = None
+        jcls_cls = jclass("java.lang.Class")
         for cls_name in ("org.telegram.ui.LaunchActivity", "android.app.Activity"):
             try:
-                cls = _find_class(cls_name)
+                # Нужен настоящий java.lang.Class (а не Python-обёртка Chaquopy), иначе нет getDeclaredMethods
+                cls = None
+                try:
+                    cls = jcls_cls.forName(cls_name, False, loader) if loader is not None else jcls_cls.forName(cls_name)
+                except Exception:
+                    cls = None
+                if cls is None and act is not None and cls_name.endswith("LaunchActivity"):
+                    try:
+                        cls = act.getClass()
+                    except Exception:
+                        cls = None
                 if cls is None:
                     continue
                 meth = None

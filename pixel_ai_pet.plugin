@@ -13,6 +13,7 @@ Groq, Cloudflare, Anthropic, локальная llama.cpp/Ollama), загруз�
 
 import ast
 import base64
+import fnmatch
 import gc
 import json
 import math
@@ -515,16 +516,18 @@ EMOTION_NAMES = "happy|joy|love|sad|cry|angry|surprised|think|code|panic|sleepy|
 # а токенов уходит примерно вдвое меньше, чем на русский текст. Язык ответа
 # задаёт системный промпт, а не эти подписи.
 TOOL_SPECS = {
-    "write_file": ("file", "Write a text file (html, css, js, py, json, txt). Deliver it with send_file.",
-                   {"name": "file name", "content": "text"}, ("name", "content")),
+    "write_file": ("file", "Write a text file (supports project subfolders, e.g. app/index.html). Deliver with send_file.",
+                   {"name": "file path (e.g. app/index.html)", "content": "text"}, ("name", "content")),
     "read_file": ("file", "Read a file page by page.",
-                  {"name": "file name", "offset": "first line", "limit": "line count"}, ("name",)),
-    "list_files": ("file", "List files.", {}, ()),
-    "delete_file": ("file", "Delete a file.", {"name": "file name"}, ("name",)),
+                  {"name": "file path", "offset": "first line", "limit": "line count"}, ("name",)),
+    "list_files": ("file", "List all files and project subfolders.", {}, ()),
+    "glob": ("file", "Find files by glob pattern (e.g. *.py, app/*.html, **/*.css).",
+             {"pattern": "glob pattern"}, ("pattern",)),
+    "delete_file": ("file", "Delete a file.", {"name": "file path"}, ("name",)),
     "edit_file": ("file", "Replace one unique fragment in a file.",
-                  {"name": "file name", "old": "exact text from file", "new": "replacement"},
+                  {"name": "file path", "old": "exact text from file", "new": "replacement"},
                   ("name", "old", "new")),
-    "search_files": ("file", "Regex search in files.", {"query": "pattern"}, ("query",)),
+    "search_files": ("file", "Regex search across files and subfolders.", {"query": "pattern"}, ("query",)),
     "send_file": ("send", "ONLY when the user explicitly asks to send a file. Send a created file to "
                           "Saved Messages (to=saved), user's bot (to=bot), or open chat (to=chat). "
                           "Never call for search results or plain text.",
@@ -538,7 +541,8 @@ TOOL_SPECS = {
     "get_settings": ("cfg", "Show my settings.", {}, ()),
     "set": ("cfg", "Change a setting.", {"key": "key", "value": "value"}, ("key", "value")),
     "remember": ("agent", "Remember a fact about the user.", {"text": "fact"}, ("text",)),
-    "todo": ("agent", "Show a plan to the user.", {"items": "steps"}, ("items",)),
+    "todo": ("agent", "Create or update a visible step-by-step plan checklist for the user.",
+             {"title": "short plan title", "items": "steps", "proceed": "true if waiting for user Proceed"}, ("items",)),
     "ask_user": ("agent", "Ask the user a clarifying question with options. Never use to ask permission for web_search or read_file.",
                  {"question": "question", "options": "a|b|c"}, ("question",)),
     "reminder": ("agent", "Reminder: add, list, del.",
@@ -570,7 +574,7 @@ DIRECTOR_DO = {
     "feed", "needs", "run_python", "sit", "pic",
 } | set(TOOL_SPECS)
 TOOL_ACTIONS = {"run_python"} | set(TOOL_SPECS)
-SANDBOX_EXT = (".py", ".html", ".htm", ".json", ".txt", ".md", ".csv", ".js", ".css")
+SANDBOX_EXT = (".py", ".html", ".htm", ".json", ".txt", ".md", ".csv", ".js", ".css", ".yaml", ".yml", ".xml", ".sql", ".ini")
 
 # назначение запроса -> (автоматический, набор инструментов, источник истории)
 # история: "tg" — переписка открытого чата, "chat" — чат с питомцем, "none" — без истории
@@ -692,7 +696,16 @@ INT_SETTINGS = {
     "ui_chips_pos": (0, 0, 1, "плашки в чате: 0 над полем ввода, 1 внизу чата"),
     "opt_level": (0, 0, 3, "уровень оптимизации: 0 обычный, 1 баланс, 2 максимум, 3 свой"),
     "opt_fps": (1, 0, 2, "частота кадров в своём режиме: 0 60fps, 1 30fps, 2 18fps"),
+    "ai_task_profile": (0, 0, 3, "профиль задач: 0 авто, 1 план, 2 код, 3 ревью"),
 }
+TASK_PROFILE_ITEMS = ["Авто", "План", "Код", "Ревью"]
+TASK_PROFILE_SHORT = ("Профиль: Авто", "План", "Код", "Ревью")
+TASK_PROFILE_DESC = (
+    "Обычный универсальный агент для любых вопросов",
+    "Сначала составляет пошаговый план с кнопкой «Выполнить»",
+    "Инженерный режим: проекты в подпапках, glob, edit и шаги todo",
+    "Аудит кода и файлов на баги, память и безопасность без правок",
+)
 OPT_LEVEL_ITEMS = [
     "1. Обычный (без потерь)",
     "2. Сбалансированный",
@@ -2585,6 +2598,7 @@ class PixelAiPlugin(BasePlugin):
                      items=UI_CHIPS_POS_ITEMS, icon="msg_location",
                      on_change=lambda v: self._on_cfg_change("ui_chips_pos", clamp(as_int(v, 0), 0, 1))),
             self._toggle("chip_perm", "Чип «Права AI»", "Уровень: Review/Default/Auto/Turbo", "msg_secret", True),
+            self._toggle("chip_profile", "Чип «Профиль»", "Авто / План / Код / Ревью", "msg_bot_commands", True),
             self._toggle("chip_think", "Чип «Думать»", "Уровень размышлений AI", "msg_bot", True),
             self._toggle("chip_web", "Чип «Поиск»", "Вкл/выкл веб-поиск", "msg_language", True),
             self._toggle("chip_files", "Чип «Файлы»", "Вкл/выкл работу с файлами", "msg_attach", True),
@@ -3629,7 +3643,8 @@ class PixelAiPlugin(BasePlugin):
             "opt_level": 0, "opt_fps": 1,
             "opt_blur": True, "opt_anims": True, "opt_particles": True,
             "opt_gradients": True, "opt_surfaces": True, "opt_sensor": True,
-            "chip_perm": True, "chip_think": True, "chip_web": True, "chip_files": True, "chip_chat": True, "chip_style": True,
+            "ai_task_profile": 0,
+            "chip_perm": True, "chip_profile": True, "chip_think": True, "chip_web": True, "chip_files": True, "chip_chat": True, "chip_style": True,
         }
         cfg = {}
         for key, default in defaults.items():
@@ -4011,11 +4026,20 @@ class PixelAiPlugin(BasePlugin):
         if not items:
             return ("todo: нужен параметр items — список шагов: [{\"step\":\"…\",\"status\":"
                     "\"pending | in_progress | done\"}]")
+        title = str(action.get("title") or "").strip()[:60] or "План реализации"
+        want_proceed = str(action.get("proceed", "")).strip().lower() in ("1", "true", "yes", "да")
+        if self._task_profile() == 1:
+            want_proceed = True
         with self._lock:
             self._agent_data()["plan"] = items
             self._agent_save()
-        self._log_add("sys", self._plan_text(items))
-        return "todo: план показан пользователю (%d шагов)" % len(items)
+        self._work_plan = [dict(it) for it in items]
+        self._work_plan_title = title
+        self._work_plan_proceed = want_proceed
+        self._work_trace_open = True
+        self._on_ui(self._work_trace_refresh)
+        done_n = sum(1 for it in items if it.get("status") == "done")
+        return "todo: чеклист обновлён (%d/%d шагов)" % (done_n, len(items))
 
     def _plan_items(self, raw):
         if isinstance(raw, str):
@@ -5918,12 +5942,31 @@ class PixelAiPlugin(BasePlugin):
     # -------------------- песочница файлов AI --------------------
 
     def _sandbox_name(self, name):
-        base = re.sub(r"[^A-Za-z0-9_.-]", "_", str(name or "").strip())
-        if not base or base.startswith(".") or ".." in base:
+        """Безопасный относительный путь в песочнице (поддерживает подпапки проектов, например app/src/main.py)."""
+        raw = str(name or "").strip().replace("\\", "/")
+        parts = [p for p in raw.split("/") if p]
+        if not parts or len(parts) > 5:
             return ""
-        if not base.lower().endswith(SANDBOX_EXT):
-            base += ".txt"
-        return base[:64]
+        clean = []
+        for idx, seg in enumerate(parts):
+            s = re.sub(r"[^A-Za-z0-9_.-]", "_", seg).strip()
+            if not s or s in (".", "..") or s.startswith(".") or ".." in s:
+                return ""
+            clean.append(s[:40])
+        if not clean[-1].lower().endswith(SANDBOX_EXT):
+            clean[-1] += ".txt"
+        rel = "/".join(clean)
+        return rel[:140]
+
+    def _sandbox_path(self, rel_name):
+        root = os.path.normpath(self._code_dir())
+        parts = [p for p in str(rel_name or "").replace("\\", "/").split("/") if p]
+        if not parts:
+            return ""
+        full = os.path.normpath(os.path.join(root, *parts))
+        if full != root and not full.startswith(root + os.sep):
+            return ""
+        return full
 
     @staticmethod
     def _fmt_bytes(num):
@@ -5935,14 +5978,14 @@ class PixelAiPlugin(BasePlugin):
         return "%.1f МБ" % (n / (1024.0 * 1024.0))
 
     def _sandbox_usage_bytes(self):
-        """Текущий размер всех файлов в рабочей папке агента (байты)."""
+        """Текущий размер всех файлов в рабочей папке агента (рекурсивно по подпапкам, байты)."""
         total = 0
         try:
             root = self._code_dir()
             if root and os.path.isdir(root):
-                for entry in os.listdir(root):
-                    fp = os.path.join(root, entry)
-                    if os.path.isfile(fp):
+                for dirpath, _dirs, files in os.walk(root):
+                    for fn in files:
+                        fp = os.path.join(dirpath, fn)
                         try:
                             total += os.path.getsize(fp)
                         except Exception:
@@ -5961,7 +6004,10 @@ class PixelAiPlugin(BasePlugin):
 
     def _sandbox_write(self, name, content):
         self._sandbox_last_err = ""
-        path = os.path.join(self._code_dir(), name)
+        path = self._sandbox_path(name)
+        if not path:
+            self._sandbox_last_err = "некорректный путь файла"
+            return None
         text = str(content)
         new_sz = len(text.encode("utf-8", errors="ignore"))
         old_sz = 0
@@ -5980,6 +6026,9 @@ class PixelAiPlugin(BasePlugin):
             dbg("err", "sandbox quota: %s" % self._sandbox_last_err)
             return None
         try:
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             if _fu_write is not None:
                 _fu_write(path, text)
             else:
@@ -5992,7 +6041,9 @@ class PixelAiPlugin(BasePlugin):
             return None
 
     def _sandbox_read(self, name):
-        path = os.path.join(self._code_dir(), name)
+        path = self._sandbox_path(name)
+        if not path:
+            return None
         try:
             if _fu_read is not None:
                 return _fu_read(path)
@@ -6002,27 +6053,51 @@ class PixelAiPlugin(BasePlugin):
             return None
 
     def _sandbox_delete(self, name):
-        path = os.path.join(self._code_dir(), name)
-        try:
-            if _fu_delete is not None:
-                return bool(_fu_delete(path))
-            if os.path.isfile(path):
-                os.remove(path)
-                return True
+        path = self._sandbox_path(name)
+        if not path:
             return False
+        try:
+            ok = False
+            if _fu_delete is not None:
+                ok = bool(_fu_delete(path))
+            elif os.path.isfile(path):
+                os.remove(path)
+                ok = True
+            # Чистим пустые подпапки проекта внутри песочницы
+            if ok:
+                root = os.path.normpath(self._code_dir())
+                cur_dir = os.path.dirname(path)
+                while cur_dir and cur_dir != root and cur_dir.startswith(root + os.sep):
+                    try:
+                        os.rmdir(cur_dir)
+                        cur_dir = os.path.dirname(cur_dir)
+                    except OSError:
+                        break
+            return ok
         except Exception as e:
             log("[%s] sandbox delete: %s" % (__id__, e))
             return False
 
     def _sandbox_list(self):
+        """Рекурсивный список всех файлов (включая подпапки проектов) в песочнице."""
+        out = []
         try:
+            root = os.path.normpath(self._code_dir())
+            if root and os.path.isdir(root):
+                for dirpath, _dirs, files in os.walk(root):
+                    for fn in files:
+                        if not fn.lower().endswith(SANDBOX_EXT):
+                            continue
+                        full = os.path.join(dirpath, fn)
+                        rel = os.path.relpath(full, root).replace("\\", "/")
+                        out.append(rel)
+                return sorted(out)
             if _fu_list is not None:
-                items = _fu_list(path=self._code_dir(), include_files=True, include_dirs=False)
+                items = _fu_list(path=root, include_files=True, include_dirs=False)
                 return sorted(str(i) for i in items if str(i).lower().endswith(SANDBOX_EXT))
-            return sorted(f for f in os.listdir(self._code_dir())
-                          if f.lower().endswith(SANDBOX_EXT))
         except Exception:
-            return []
+            pass
+        return sorted(out)
 
     def _chat_input_field(self):
         """EditText поля ввода открытого чата (messageEditText или поиск по классу)."""
@@ -6072,7 +6147,7 @@ class PixelAiPlugin(BasePlugin):
     def _tool_perm_key(self, action):
         """Определяет ключ права perm_* для конкретного вызова инструмента."""
         do = str((action or {}).get("do", ""))
-        if do in ("read_file", "list_files", "search_files"):
+        if do in ("read_file", "list_files", "search_files", "glob"):
             return "perm_files_read"
         if do in ("write_file", "edit_file", "delete_file", "run_python"):
             return "perm_files_write"
@@ -6268,7 +6343,27 @@ class PixelAiPlugin(BasePlugin):
 
     def _tool_list_files(self, _action=None):
         files = self._sandbox_list()
-        return "list_files (%d): %s" % (len(files), ", ".join(files[:40]) if files else "папка пуста")
+        return "list_files (%d): %s" % (len(files), ", ".join(files[:60]) if files else "папка пуста")
+
+    def _tool_glob(self, action):
+        """Поиск файлов в песочнице и подпапках проектов по glob-шаблону (как glob в OpenCode)."""
+        pat = str(action.get("pattern") or action.get("q") or "*").strip().replace("\\", "/")
+        if not pat:
+            pat = "*"
+        files = self._sandbox_list()
+        hits = []
+        for rel in files:
+            low_r = rel.lower()
+            low_p = pat.lower()
+            base = os.path.basename(low_r)
+            matched = fnmatch.fnmatch(low_r, low_p) or (("/" not in low_p) and fnmatch.fnmatch(base, low_p))
+            if not matched and low_p.startswith("**/"):
+                matched = fnmatch.fnmatch(low_r, low_p[3:]) or fnmatch.fnmatch(base, low_p[3:])
+            if matched:
+                hits.append(rel)
+        if not hits:
+            return "glob «%s»: ничего не найдено (всего файлов: %d)" % (pat[:60], len(files))
+        return "glob «%s» (%d): %s" % (pat[:60], len(hits), ", ".join(hits[:60]))
 
     def _tool_delete_file(self, action):
         name = self._sandbox_name(str(action.get("name", "") or ""))
@@ -12444,6 +12539,7 @@ class PixelAiPlugin(BasePlugin):
         "⬇": ("msg_download", "msg_location"),
         "💻": ("msg_bot_commands", "msg_edit"),
         "🎓": ("msg_help", "msg_info"),
+        "📋": ("msg_list", "msg_bot_commands"),
     }
 
     def _font(self, role="regular"):
@@ -12709,7 +12805,7 @@ class PixelAiPlugin(BasePlugin):
         "🕘": 0xFF636366, "⏱": 0xFF32ADE6, "⚙": 0xFF636366, "⏸": 0xFF636366, "❔": 0xFF2AABEE,
         "🔍": 0xFF2AABEE, "🔑": 0xFFF59E0B, "📊": 0xFF32ADE6, "👁": 0xFF34C759,
         "⌨️": 0xFF5856D6, "✨": 0xFFAF52DE, "🫧": 0xFF32ADE6, "⬜": 0xFF636366,
-        "✏️": 0xFFF59E0B, "⬇️": 0xFF32ADE6, "💻": 0xFF5856D6, "🎓": 0xFF2AABEE,
+        "✏️": 0xFFF59E0B, "⬇️": 0xFF32ADE6, "💻": 0xFF5856D6, "🎓": 0xFF2AABEE, "📋": 0xFF5856D6,
     }
 
     def _tg26_group_card(self, context, rows):
@@ -14067,6 +14163,30 @@ class PixelAiPlugin(BasePlugin):
         self._show_list_panel("Скиллы AI (%d)" % len(items), rows,
                               "Включённые .md/.txt скиллы автоматически подключаются к системному промпту AI в чате.")
 
+    def _task_profile(self):
+        return clamp(as_int(self._cfg.get("ai_task_profile", 0), 0), 0, len(TASK_PROFILE_ITEMS) - 1)
+
+    def _task_profile_prompt(self):
+        p = self._task_profile()
+        if p == 1:
+            return (
+                "\n[Профиль: ПЛАН] Сначала разбери задачу, составь чёткий пошаговый план (3–8 шагов) "
+                "через инструмент todo (передай title, items со статусами и proceed=true) и кратко опиши план "
+                "пользователю. НЕ создавай и НЕ изменяй файлы, пока пользователь не нажмёт «Выполнить»."
+            )
+        if p == 2:
+            return (
+                "\n[Профиль: КОД] Работай как инженер в OpenCode: для задач из 2+ шагов веди живой чеклист "
+                "через todo (отмечай in_progress → done), используй glob/list_files/read_file/search_files "
+                "для изучения проектов в подпапках и write_file/edit_file/run_python для реализации."
+            )
+        if p == 3:
+            return (
+                "\n[Профиль: РЕВЬЮ] Проведи строгий аудит кода/файлов на баги, безопасность, утечки памяти и "
+                "архитектуру (glob, read_file, search_files). Отмечай шаги проверки в todo. Не редактируй файлы без просьбы."
+            )
+        return ""
+
     def _base_persona(self, chat=False):
         mode = clamp(as_int(self._cfg.get("ai_mode", AI_MODE_AUTO), AI_MODE_AUTO), 0, len(AI_MODE_ITEMS) - 1)
         if mode == AI_MODE_AUTO:
@@ -14083,7 +14203,8 @@ class PixelAiPlugin(BasePlugin):
             base = AI_PRESETS.get(mode, PERSONA_PET)
         rule = RULE_CHAT if chat else RULE_BUBBLE
         skills = self._skills_prompt_block() if chat else ""
-        return (base + "\n" + rule + "\n" + RULE_COMMON + skills).replace("{pet}", self._pet_name())
+        prof_hint = self._task_profile_prompt() if chat else ""
+        return (base + "\n" + rule + "\n" + RULE_COMMON + prof_hint + skills).replace("{pet}", self._pet_name())
 
     def _persona(self):
         return self._base_persona(False)
@@ -15326,8 +15447,17 @@ class PixelAiPlugin(BasePlugin):
         shown = True
         self._dbg("ai", "deliver purpose=%s len=%d dialog=%s cur=%s" % (purpose, len(say), dialog, self._chat_dialog))
         if purpose == "chat" or req.get("sink") == "chat":
-            # команда набрана в чате с питомцем — ответ показываем там же
-            self._chat_add_bot(say or "(пустой ответ)", code, lang, tools=list(getattr(self, "_work_trace", [])))
+            # команда набрана в чате с питомцем — ответ показываем там же с планом/шагами и временем работы
+            started_at = float(getattr(self, "_work_started_at", 0.0) or 0.0)
+            elapsed_s = max(1, int(round(time.monotonic() - started_at))) if started_at > 0 else 0
+            w_plan = list(getattr(self, "_work_plan", []) or [])
+            w_ptitle = str(getattr(self, "_work_plan_title", "") or "")
+            w_proceed = bool(getattr(self, "_work_plan_proceed", False))
+            self._chat_add_bot(
+                say or "(пустой ответ)", code, lang,
+                tools=list(getattr(self, "_work_trace", [])),
+                plan=w_plan, plan_title=w_ptitle, plan_proceed=w_proceed, elapsed=elapsed_s,
+            )
         elif say:
             visible = self._pet is not None and not self._incognito_hidden and not self._paused
             here = dialog == 0 or dialog == self._chat_dialog
@@ -16118,7 +16248,7 @@ class PixelAiPlugin(BasePlugin):
 
     def _chat_trim(self):
         limit = self._nget("chat_log_max")
-        for chat in getattr(self, "_chats", []):
+        for chat in (getattr(self, "_chats", None) or []):
             log = chat["log"]
             if len(log) > limit:
                 del log[:-limit]
@@ -16137,13 +16267,24 @@ class PixelAiPlugin(BasePlugin):
     def _log_unread(self):
         return sum(1 for chat in getattr(self, "_chats", []) for e in chat["log"] if e.get("new"))
 
-    def _log_add(self, role, text, dialog=0, chat="", unread=False, code=None, lang=None, tools=None):
+    def _log_add(self, role, text, dialog=0, chat="", unread=False, code=None, lang=None,
+                 tools=None, plan=None, plan_title="", plan_proceed=False, elapsed=0):
         text = str(text or "").strip()
         if not text:
             return
         entry = {"role": role, "text": text[:4000], "t": time.time()}
         if tools:
             entry["tools"] = [str(t)[:120] for t in list(tools)[:24]]
+        if plan:
+            entry["plan"] = [{"step": str(it.get("step", ""))[:120],
+                              "status": str(it.get("status", "pending"))}
+                             for it in list(plan)[:20] if isinstance(it, dict)]
+            if plan_title:
+                entry["plan_title"] = str(plan_title)[:60]
+            if plan_proceed:
+                entry["plan_proceed"] = True
+        if elapsed and int(elapsed) > 0:
+            entry["elapsed"] = int(elapsed)
         if role == "note":
             entry["chat"] = str(chat or "")[:40]
             entry["d"] = as_int(dialog, 0)
@@ -16171,8 +16312,10 @@ class PixelAiPlugin(BasePlugin):
     def _chat_add(self, role, text):
         self._log_add("user" if role == "user" else "bot", text)
 
-    def _chat_add_bot(self, text, code=None, lang=None, tools=None):
-        self._log_add("bot", text, code=code, lang=lang, tools=tools)
+    def _chat_add_bot(self, text, code=None, lang=None, tools=None,
+                      plan=None, plan_title="", plan_proceed=False, elapsed=0):
+        self._log_add("bot", text, code=code, lang=lang, tools=tools,
+                      plan=plan, plan_title=plan_title, plan_proceed=plan_proceed, elapsed=elapsed)
 
     def _chat_add_sys(self, text):
         self._log_add("sys", text)
@@ -16726,9 +16869,12 @@ class PixelAiPlugin(BasePlugin):
         web = bool(self._cfg.get("ai_web_tools", True))
         files = bool(self._cfg.get("ai_tools_files", True))
         plvl = self._chat_perm_level()
+        tprof = self._task_profile()
         out = []
         if self._cfg.get("chip_perm", True):
             out.append((AI_PERM_LEVEL_SHORT[plvl], plvl != 1, self._show_chat_perm_picker))
+        if self._cfg.get("chip_profile", True):
+            out.append((TASK_PROFILE_SHORT[tprof], tprof != 0, self._show_task_profile_picker))
         if self._cfg.get("chip_think", True):
             out.append(("Думать" if not level else ("", "Думать · низ.", "Думать · ср.", "Думать · выс.")[level],
                         bool(level), self._chat_cycle_reasoning))
@@ -17667,49 +17813,68 @@ class PixelAiPlugin(BasePlugin):
             lp.topMargin = AndroidUtilities.dp(2)
             bubble.addView(self._rich_text(ctx, entry.get("text", ""), text_color, inner_w), lp)
         else:
+            plan_items = entry.get("plan")
             used_tools = entry.get("tools")
-            if not owner and used_tools:
-                t_state = {"open": False}
-                t_btn = self._text_block(ctx, "Инструменты (%d) ›" % len(used_tools), pal["accent"], 11.5)
-                self._typo(t_btn, "chip", 0.0)
-                t_btn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4),
-                                 AndroidUtilities.dp(9), AndroidUtilities.dp(4))
-                t_btn.setBackground(self._round_bg(pal["accent_soft"], 10))
-                t_btn.setClickable(True)
-                def toggle_tools(_v=None, st=t_state, tv=t_btn, arr=used_tools):
-                    st["open"] = not st["open"]
-                    if st["open"]:
-                        tv.setText("Инструменты (%d) ×\n%s" % (len(arr), "\n".join("· " + x for x in arr)))
-                    else:
-                        tv.setText("Инструменты (%d) ›" % len(arr))
-                t_btn.setOnClickListener(self._keep_listener(ClickProxy(toggle_tools), "render"))
-                tlp = LinearLayout.LayoutParams(-2, -2)
-                tlp.bottomMargin = AndroidUtilities.dp(6)
-                bubble.addView(t_btn, tlp)
+            elapsed_s = as_int(entry.get("elapsed", 0), 0)
+            if not owner and (plan_items or used_tools):
+                sc_view = self._build_steps_card(
+                    ctx, plan_items, used_tools, elapsed_s, pal,
+                    expanded=bool(plan_items),
+                )
+                slp = LinearLayout.LayoutParams(-1, -2)
+                slp.bottomMargin = AndroidUtilities.dp(8)
+                bubble.addView(sc_view, slp)
             bubble.addView(self._rich_text(ctx, entry.get("text", ""), text_color, inner_w),
                            LinearLayout.LayoutParams(-2, -2))
+            if not owner and plan_items:
+                has_open = any(it.get("status") != "done" for it in plan_items)
+                if entry.get("plan_proceed") or has_open:
+                    p_card = self._build_plan_proceed_card(
+                        ctx, plan_items, entry.get("plan_title") or "План реализации", pal
+                    )
+                    plp = LinearLayout.LayoutParams(-1, -2)
+                    plp.topMargin = AndroidUtilities.dp(8)
+                    bubble.addView(p_card, plp)
             foot = LinearLayout(ctx)
             foot.setOrientation(LinearLayout.HORIZONTAL)
             foot.setGravity(Gravity.CENTER_VERTICAL)
             flp = LinearLayout.LayoutParams(-1, -2)
-            flp.topMargin = AndroidUtilities.dp(3)
+            flp.topMargin = AndroidUtilities.dp(5)
             if not owner and role == "bot":
-                b_copy = self._text_block(ctx, "Копировать", pal["sub"], 11.0)
-                b_copy.setPadding(0, AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(1))
-                b_copy.setClickable(True)
-                b_copy.setOnClickListener(self._keep_listener(
-                    ClickProxy(lambda _v, t=entry.get("text", ""): self._copy_text(t)), "render"))
-                foot.addView(b_copy, LinearLayout.LayoutParams(-2, -2))
-                b_regen = self._text_block(ctx, "Повторить", pal["sub"], 11.0)
-                b_regen.setPadding(0, AndroidUtilities.dp(2), AndroidUtilities.dp(10), AndroidUtilities.dp(1))
-                b_regen.setClickable(True)
-                b_regen.setOnClickListener(self._keep_listener(
-                    ClickProxy(lambda _v: self._chat_regenerate()), "render"))
-                foot.addView(b_regen, LinearLayout.LayoutParams(-2, -2))
+                vote_state = {"v": entry.get("vote", 0)}
+                def _mini_act(sym, tip_fn, tint_sub=True):
+                    b = self._text_block(ctx, sym, pal["sub"] if tint_sub else pal["accent"], 13.0)
+                    b.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(3), AndroidUtilities.dp(12), AndroidUtilities.dp(2))
+                    b.setClickable(True)
+                    b.setOnClickListener(self._keep_listener(ClickProxy(tip_fn), "render"))
+                    return b
+                foot.addView(_mini_act("❐", lambda _v, t=entry.get("text", ""): (
+                    self._copy_text(t), self._notify("Скопировано ✓"))), LinearLayout.LayoutParams(-2, -2))
+                foot.addView(_mini_act("↻", lambda _v: self._chat_regenerate()), LinearLayout.LayoutParams(-2, -2))
+                b_up = [None]
+                b_dn = [None]
+                def _vote(val, e=entry):
+                    nv = 0 if vote_state["v"] == val else val
+                    vote_state["v"] = nv
+                    e["vote"] = nv
+                    if b_up[0] is not None:
+                        b_up[0].setTextColor(pal["accent"] if nv == 1 else pal["sub"])
+                    if b_dn[0] is not None:
+                        b_dn[0].setTextColor(as_java_color(0xFFE53935) if nv == -1 else pal["sub"])
+                    if nv == 1:
+                        self._change_bond(mood=2, affection=1)
+                        self._notify("Спасибо за оценку 👍")
+                    elif nv == -1:
+                        self._notify("Учту — можно переключить стиль или профиль 👎")
+                b_up[0] = _mini_act("👍", lambda _v: _vote(1), tint_sub=(vote_state["v"] != 1))
+                b_dn[0] = _mini_act("👎", lambda _v: _vote(-1), tint_sub=(vote_state["v"] != -1))
+                if vote_state["v"] == -1:
+                    b_dn[0].setTextColor(as_java_color(0xFFE53935))
+                foot.addView(b_up[0], LinearLayout.LayoutParams(-2, -2))
+                foot.addView(b_dn[0], LinearLayout.LayoutParams(-2, -2))
             time_col = pal.get("bubble_out_time", as_java_color(0xCCFFFFFF)) if owner else pal.get("bubble_in_time", pal["sub"])
-            stamp = self._text_block(ctx, time.strftime("%H:%M", time.localtime(entry.get("t", 0)))
-                                     + ("  файл" if entry.get("code") else ""),
-                                     time_col, 11.0)
+            t_txt = self._fmt_rel_time(entry.get("t", 0)) if (not owner and role == "bot") else time.strftime("%H:%M", time.localtime(entry.get("t", 0)))
+            stamp = self._text_block(ctx, t_txt + ("  файл" if entry.get("code") else ""), time_col, 11.0)
             self._typo(stamp, "time", 0.0)
             stamp.setGravity(Gravity.RIGHT)
             foot.addView(stamp, LinearLayout.LayoutParams(0, -2, 1.0))
@@ -17867,8 +18032,166 @@ class PixelAiPlugin(BasePlugin):
             return
         self._notify(self._send_file_now(path, name))
 
+    @staticmethod
+    def _fmt_elapsed(sec):
+        s = max(1, int(sec or 1))
+        if s < 60:
+            return "%d с" % s
+        return "%d м" % max(1, int(round(s / 60.0)))
+
+    @staticmethod
+    def _fmt_rel_time(ts):
+        try:
+            diff = max(0, int(time.time() - float(ts or 0)))
+        except Exception:
+            diff = 99999
+        if diff < 60:
+            return "только что"
+        if diff < 3600:
+            return "%dм назад" % (diff // 60)
+        return time.strftime("%H:%M", time.localtime(ts or time.time()))
+
+    def _show_task_profile_picker(self):
+        cur = self._task_profile()
+        icons = ("🤖", "📋", "💻", "🔍")
+        def pick(idx):
+            self._on_cfg_change("ai_task_profile", idx)
+            self._chat_chips_refresh()
+            self._notify("Профиль задач: %s ✓" % TASK_PROFILE_ITEMS[idx])
+            self._close_panel(immediate=True)
+        rows = []
+        for idx, title in enumerate(TASK_PROFILE_ITEMS):
+            rows.append((("%s " % ("✓" if idx == cur else icons[idx])) + "%s\n%s" % (title, TASK_PROFILE_DESC[idx]),
+                         lambda i=idx: pick(i)))
+        self._show_list_panel("Профиль агента", rows,
+                              "В режиме «План» агент сначала составляет видимый план с кнопкой «Выполнить».")
+
+    def _chat_proceed_plan(self, title="План реализации"):
+        """Нажатие синей кнопки «Выполнить» на карточке плана: переключает профиль в Код и запускает выполнение."""
+        if self._ai_busy:
+            self._notify("Агент уже работает — дождись завершения")
+            return
+        if self._task_profile() == 1:
+            self._on_cfg_change("ai_task_profile", 2)
+            self._chat_chips_refresh()
+        self._chat_send(
+            "Выполняй составленный план «%s» шаг за шагом, обновляй статусы шагов в todo (in_progress → done) и отчитайся по итогу." % str(title),
+            shown="▶ Выполнить: %s" % str(title),
+        )
+
+    def _build_steps_card(self, ctx, plan, tools, elapsed, pal, expanded=True):
+        """Сворачиваемая карточка прогресса и шагов в стиле Antigravity («Работал 7 с ⌄  ◔ 1/4 шагов»)."""
+        wrap = LinearLayout(ctx)
+        wrap.setOrientation(LinearLayout.VERTICAL)
+        plan = list(plan or [])
+        tools = list(tools or [])
+        done_n = sum(1 for it in plan if it.get("status") == "done")
+        total_n = len(plan)
+        st = {"open": bool(expanded)}
+
+        hdr = TextView(ctx)
+        self._typo(hdr, "row_sub", pal["fd"])
+        hdr.setTextColor(pal["sub"])
+        hdr.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(4), AndroidUtilities.dp(5))
+        hdr.setClickable(True)
+
+        body_card = LinearLayout(ctx)
+        body_card.setOrientation(LinearLayout.VERTICAL)
+        body_card.setBackground(self._round_bg(pal["card"], 14, pal["rim"]))
+        body_card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10),
+                             AndroidUtilities.dp(12), AndroidUtilities.dp(10))
+
+        for idx_s, it in enumerate(plan):
+            status = it.get("status", "pending")
+            sym = "✓" if status == "done" else ("⏸" if status == "in_progress" else "○")
+            row_tv = TextView(ctx)
+            row_tv.setText("%s   %s" % (sym, str(it.get("step", ""))))
+            row_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.0 + pal["fd"])
+            row_tv.setTextColor(pal["sub"] if status == "done" else pal["text"])
+            try:
+                row_tv.setTypeface(self._font("medium" if status == "in_progress" else "regular"))
+            except Exception:
+                pass
+            rlp = LinearLayout.LayoutParams(-1, -2)
+            if idx_s > 0:
+                rlp.topMargin = AndroidUtilities.dp(6)
+            body_card.addView(row_tv, rlp)
+
+        if tools:
+            t_tv = TextView(ctx)
+            t_tv.setText("\n".join("· " + str(x) for x in tools[-8:]))
+            t_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5 + pal["fd"])
+            t_tv.setTextColor(pal["sub"])
+            tlp = LinearLayout.LayoutParams(-1, -2)
+            if plan:
+                tlp.topMargin = AndroidUtilities.dp(8)
+            body_card.addView(t_tv, tlp)
+
+        def _sync():
+            arrow = "⌄" if st["open"] else "›"
+            t_part = ("Работал %s %s" % (self._fmt_elapsed(elapsed), arrow)) if elapsed > 0 else ("Шаги %s" % arrow)
+            if total_n > 0:
+                ico = "✓" if done_n >= total_n else "◔"
+                hdr.setText("%s   %s  %d/%d шагов" % (t_part, ico, done_n, total_n))
+            else:
+                hdr.setText("%s   ⚙  %d инстр." % (t_part, len(tools)))
+            body_card.setVisibility(View.VISIBLE if st["open"] else View.GONE)
+
+        def _toggle(_v=None):
+            st["open"] = not st["open"]
+            _sync()
+
+        hdr.setOnClickListener(self._keep_listener(ClickProxy(_toggle), "render"))
+        _sync()
+        wrap.addView(hdr, LinearLayout.LayoutParams(-1, -2))
+        wrap.addView(body_card, LinearLayout.LayoutParams(-1, -2))
+        return wrap
+
+    def _build_plan_proceed_card(self, ctx, plan, title, pal):
+        """Карточка «План реализации» с синей кнопкой «Выполнить» (в стиле Antigravity Proceed)."""
+        card = LinearLayout(ctx)
+        card.setOrientation(LinearLayout.VERTICAL)
+        card.setBackground(self._round_bg(pal["card"], 14, pal["rim"]))
+        card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12),
+                        AndroidUtilities.dp(14), AndroidUtilities.dp(12))
+
+        t_tv = TextView(ctx)
+        t_tv.setText("📄  %s" % str(title or "План реализации"))
+        self._typo(t_tv, "row_title", pal["fd"])
+        t_tv.setTextColor(pal["text"])
+        card.addView(t_tv, LinearLayout.LayoutParams(-1, -2))
+
+        done_n = sum(1 for it in plan if it.get("status") == "done")
+        sub_tv = TextView(ctx)
+        sub_tv.setText("Шагов: %d (выполнено %d) • нажми «Выполнить» для запуска" % (len(plan), done_n))
+        self._typo(sub_tv, "row_sub", pal["fd"])
+        sub_tv.setTextColor(pal["sub"])
+        slp = LinearLayout.LayoutParams(-1, -2)
+        slp.topMargin = AndroidUtilities.dp(4)
+        card.addView(sub_tv, slp)
+
+        btn = TextView(ctx)
+        btn.setText("Выполнить")
+        self._typo(btn, "button", 0.0)
+        btn.setTextColor(as_java_color(0xFFFFFFFF))
+        btn.setGravity(Gravity.CENTER)
+        btn.setBackground(self._round_bg(pal["accent"], 18))
+        btn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8),
+                       AndroidUtilities.dp(18), AndroidUtilities.dp(8))
+        btn.setClickable(True)
+        btn.setOnClickListener(self._keep_listener(
+            ClickProxy(lambda _v, tt=title: (self._anim_tap_bounce(_v), self._chat_proceed_plan(tt))), "render"))
+        blp = LinearLayout.LayoutParams(-2, -2)
+        blp.topMargin = AndroidUtilities.dp(10)
+        card.addView(btn, blp)
+        return card
+
     def _work_trace_reset(self):
         self._work_trace = []
+        self._work_plan = []
+        self._work_plan_title = ""
+        self._work_plan_proceed = False
+        self._work_started_at = time.monotonic()
         self._work_trace_open = False
         self._on_ui(self._work_trace_refresh)
 
@@ -17956,20 +18279,41 @@ class PixelAiPlugin(BasePlugin):
         tv = widgets["typing"]
         busy = bool(getattr(self, "_typing_on", False) or getattr(self, "_ai_busy", False))
         steps = list(getattr(self, "_work_trace", []) or [])
+        plan = list(getattr(self, "_work_plan", []) or [])
         if not busy:
             tv.setText("")
             tv.setVisibility(View.GONE)
             return
+        pal = self._ui_palette()
         tv.setVisibility(View.VISIBLE)
-        opened = bool(getattr(self, "_work_trace_open", False))
-        arrow = "▴" if opened else "▾"
-        head = "⚙ Работаю… (%d %s) %s" % (len(steps), "шаг." if steps else "думаю", arrow)
-        if opened:
-            detail = "\n".join("• " + s for s in steps) if steps else "• Анализирую запрос и подбираю ответ…"
-            tv.setText(head + "\n" + detail)
+        tv.setBackground(self._round_bg(pal["card"], 14, pal["rim"]))
+        tv.setTextColor(pal["text"])
+        opened = bool(getattr(self, "_work_trace_open", False)) or bool(plan)
+        arrow = "⌄" if opened else "›"
+        started = float(getattr(self, "_work_started_at", 0.0) or 0.0)
+        el_s = max(1, int(time.monotonic() - started)) if started > 0 else 1
+        if plan:
+            done_n = sum(1 for it in plan if it.get("status") == "done")
+            head = "Работаю %s %s   ◔ %d/%d шагов" % (self._fmt_elapsed(el_s), arrow, done_n, len(plan))
+            if opened:
+                lines = [head]
+                for it in plan:
+                    st = it.get("status", "pending")
+                    sym = "✓" if st == "done" else ("⏸" if st == "in_progress" else "○")
+                    lines.append("%s  %s" % (sym, it.get("step", "")))
+                if steps:
+                    lines.append("· " + steps[-1])
+                tv.setText("\n".join(lines))
+            else:
+                tv.setText(head)
         else:
-            last = (" • " + steps[-1][:36]) if steps else ""
-            tv.setText(head + last)
+            head = "Работаю %s %s   ⚙ %d %s" % (self._fmt_elapsed(el_s), arrow, len(steps), "шаг." if steps else "думаю")
+            if opened:
+                detail = "\n".join("· " + s for s in steps) if steps else "· Анализирую задачу и подбираю инструменты…"
+                tv.setText(head + "\n" + detail)
+            else:
+                last = (" · " + steps[-1][:38]) if steps else ""
+                tv.setText(head + last)
 
     def _chat_typing(self, on):
         self._typing_on = bool(on)
@@ -18087,6 +18431,8 @@ class PixelAiPlugin(BasePlugin):
             ("🤖 Каталог моделей", lambda: (self._close_panel(), self._show_models_browser())),
             ("🛡 Права чата: %s" % AI_PERM_LEVEL_SHORT[self._chat_perm_level()],
              lambda: (self._close_panel(), self._show_chat_perm_picker())),
+            ("📋 Профиль агента: %s" % TASK_PROFILE_ITEMS[self._task_profile()],
+             lambda: (self._close_panel(), self._show_task_profile_picker())),
             ("📂 Скиллы AI: %s" % self._skills_brief(),
              lambda: (self._close_panel(), self._show_skills_manager())),
             ("🔔 Напоминания: %d" % counts[0], lambda: (self._close_panel(), self._show_reminders_panel())),
@@ -19964,6 +20310,9 @@ class PixelAiPlugin(BasePlugin):
             ("🛡 Уровень прав чата (Antigravity)", AI_PERM_LEVEL_ITEMS[self._chat_perm_level()],
              "права разрешения чат турбо авто обзор review default auto turbo",
              lambda: (self._close_panel(immediate=True), self._show_chat_perm_picker())),
+            ("📋 Профиль задач агента", TASK_PROFILE_ITEMS[self._task_profile()],
+             "профиль план код ревью авто plan code review todo шаги",
+             lambda: (self._close_panel(immediate=True), self._show_task_profile_picker())),
             ("🛡 Матрица разрешений AI", "Подтверждение для файлов, веба, настроек, песочницы",
              "разрешения матрица файлы веб песочница подтверждение permissions",
              lambda: (self._close_panel(immediate=True), self._show_ai_perms_quick_panel())),

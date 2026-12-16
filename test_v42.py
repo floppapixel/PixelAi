@@ -648,6 +648,7 @@ def test_runtime():
             p_u._cfg["ui_bubble_style"] = b_i
             assert "bubble_in" in p_u._ui_palette()
         p_u._cfg["chip_perm"] = False
+        p_u._cfg["chip_profile"] = False
         p_u._cfg["chip_think"] = True
         p_u._cfg["chip_web"] = False
         p_u._cfg["chip_files"] = False
@@ -1543,7 +1544,58 @@ def test_runtime():
         assert any("оптимизации" in it[0].lower() for it in p_opt._search_settings("оптимизация"))
         assert any("галерея" in it[0].lower() for it in p_opt._search_settings("галерея"))
         assert p_opt._search_settings("несуществующая_белиберда_xyz") == []
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Photo Picker+Google Photos, Unlimited Accessories+Layers, AI Skills & unified perms verified")
+        # 33q. Sandbox project subfolders + glob tool + Task Profiles (Auto/Plan/Code/Review) + Antigravity Plan/Steps/Proceed UI
+        assert "glob" in ns["TOOL_SPECS"] and p_opt._tool_perm_key({"do": "glob"}) == "perm_files_read"
+        assert p_opt._sandbox_name("app/src/index.html") == "app/src/index.html"
+        assert p_opt._sandbox_name("../secret.txt") == ""
+        proj_dir = os.path.join(tmpdir, "sb_proj_test")
+        os.makedirs(proj_dir, exist_ok=True)
+        p_opt._code_dir = lambda: proj_dir
+        p_opt._cfg["agent_dir_max_mb"] = 50
+        assert "ок" in p_opt._tool_write_file({"name": "web/index.html", "content": "<h1>Hi</h1>"})
+        assert "ок" in p_opt._tool_write_file({"name": "web/css/style.css", "content": "body{}"})
+        assert "ок" in p_opt._tool_write_file({"name": "scripts/bot.py", "content": "print(1)"})
+        listed_p = p_opt._sandbox_list()
+        assert listed_p == ["scripts/bot.py", "web/css/style.css", "web/index.html"], listed_p
+        assert "web/css/style.css" in p_opt._tool_glob({"pattern": "**/*.css"})
+        assert "scripts/bot.py" in p_opt._tool_glob({"pattern": "*.py"})
+        assert "удалён" in p_opt._tool_delete_file({"name": "web/css/style.css"})
+        assert not os.path.exists(os.path.join(proj_dir, "web", "css"))
+        # Task Profiles & system prompt injection
+        p_opt._cfg["ai_task_profile"] = 1
+        assert "[Профиль: ПЛАН]" in p_opt._base_persona(chat=True)
+        p_opt._cfg["ai_task_profile"] = 2
+        assert "[Профиль: КОД]" in p_opt._base_persona(chat=True)
+        p_opt._cfg["ai_task_profile"] = 3
+        assert "[Профиль: РЕВЬЮ]" in p_opt._base_persona(chat=True)
+        # Antigravity live todo plan + Proceed card + _chat_bubble rendering
+        p_opt._chat_load()
+        p_opt._cfg["ai_task_profile"] = 1
+        p_opt._work_trace_reset()
+        todo_res = p_opt._tool_todo({
+            "title": "Система уведомлений",
+            "items": [
+                {"step": "Изучить требования", "status": "done"},
+                {"step": "Создать интерфейсы", "status": "in_progress"},
+                {"step": "Провести тесты", "status": "pending"},
+            ],
+            "proceed": True,
+        })
+        assert "1/3" in todo_res and p_opt._work_plan_proceed is True and p_opt._work_plan_title == "Система уведомлений"
+        p_opt._chat_add_bot(
+            "План готов!",
+            plan=p_opt._work_plan, plan_title=p_opt._work_plan_title,
+            plan_proceed=True, elapsed=7, tools=["todo(3)"],
+        )
+        last_e = p_opt._chat_log[-1]
+        assert last_e["elapsed"] == 7 and last_e["plan_proceed"] is True and len(last_e["plan"]) == 3
+        b_v, _lp = p_opt._chat_bubble(None, last_e, 600)
+        assert b_v is not None
+        sent_plans = []
+        p_opt._chat_send = lambda t, shown=None: sent_plans.append((t, shown))
+        p_opt._chat_proceed_plan("Система уведомлений")
+        assert p_opt._task_profile() == 2 and len(sent_plans) == 1 and "Выполнить" in sent_plans[0][1]
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI verified")
 
 
 if __name__ == "__main__":

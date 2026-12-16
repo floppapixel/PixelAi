@@ -192,6 +192,12 @@ class MockCanvas:
         rgba = argb_to_rgba(paint.color)
         self.draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=rgba)
 
+    def drawLine(self, x0, y0, x1, y1, paint):
+        if self.draw is None:
+            return
+        rgba = argb_to_rgba(paint.color)
+        self.draw.line([(float(x0), float(y0)), (float(x1), float(y1))], fill=rgba, width=max(1, int(paint.stroke_width)))
+
     def drawColor(self, col, mode=None):
         if self.bmp is not None:
             self.bmp.eraseColor(col)
@@ -1628,6 +1634,22 @@ def main():
         d_bmp.rectangle([0, 0, 224, 168], fill=(35, 65, 110, 255))
         d_bmp.ellipse([60, 30, 164, 134], fill=(245, 190, 75, 255))
         capture("07_pic_card", "Pic Card", lambda: p._show_pet_pic_card(sample_bmp, "Котик на закате", "cat"))
+        capture("08_pixel_studio", "Pixel Studio", lambda: p._build_sprite_editor("default", "Обычный (idle)", mode="sprite"))
+
+        def _cap_hero_bottom():
+            saved_log = list(p._chat_log)
+            p._chat_log = []
+            p._chats = [{"id": 1, "title": "Чат 1", "t": 1700000000, "log": p._chat_log}]
+            p._cfg["ui_chips_pos"] = 1
+            p._cfg["ai_api_key"] = "sk-test-demo-key"
+            p._storage["ai_api_key"] = "sk-test-demo-key"
+            p._build_chat_rich(act, True)
+            p._chat_title()
+            p._chat_render()
+            p._cfg["ui_chips_pos"] = 0
+            p._chat_log = saved_log
+        capture("09_hero_empty_chat", "Hero + Bottom Chips", _cap_hero_bottom)
+        capture("10_skills_manager", "AI Skills", lambda: p._show_skills_manager())
 
         # Build combined contact sheet (4x2)
         if screens:

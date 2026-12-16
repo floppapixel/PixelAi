@@ -228,7 +228,7 @@ def make_instance(ns, tmpdir):
         def getFilesDir(self):
             return FakeDir()
     p._current_activity = lambda: FakeCtx()
-    p._nget = lambda k: ns["NUM_SETTINGS"][k][1]
+    p._nget = lambda k, d=None: p._cfg.get(k, ns["NUM_SETTINGS"][k][1] if d is None else d)
     return p
 
 
@@ -1300,7 +1300,53 @@ def test_runtime():
         p_fx._anim_msg_in(tv_t)
         p_fx._anim_icon_morph(tv_t)
         p_fx._anim_sheet_out(None)
-        print("[PASS] Zero-freeze batching, false-delete block, </think>+leak guard, UI shelf landing, shake, 10-20m minigames, Back->IME, chat-exit, 30s anti-repeat & Telegram 2026 UI+animations verified")
+        # 33l. New UI defaults, Blur %, Radius %, bottom chips, 3 accessories + custom accessories, all-mascot tinting, digest clear, AI Skills .md/.txt, unified permissions & no 4.2
+        assert ns["INT_SETTINGS"]["ui_theme"][0] == 0
+        assert ns["INT_SETTINGS"]["ui_accent"][0] == 0
+        assert ns["INT_SETTINGS"]["ui_bg_style"][0] == 1
+        assert ns["INT_SETTINGS"]["ui_bubble_style"][0] == 2
+        assert ns["INT_SETTINGS"]["ui_pet_bubble"][0] == 2
+        assert "ui_blur_pct" in ns["NUM_SETTINGS"] and "ui_radius_pct" in ns["NUM_SETTINGS"]
+        assert "4.2" not in ns["__description__"]
+        # Blur % and Radius % affect palette
+        p_fx._cfg["ui_blur_enabled"] = True
+        p_fx._cfg["ui_blur_pct"] = 80
+        p_fx._cfg["ui_radius_pct"] = 50
+        pal_b = p_fx._ui_palette()
+        assert pal_b["radius"] == 14 and pal_b["blur_pct"] == 80
+        p_fx._cfg["ui_blur_enabled"] = False
+        assert p_fx._ui_palette()["blur_pct"] == 0
+        # Up to 3 accessories simultaneously + custom accessory
+        p_fx._save_equipped_accessories([])
+        assert p_fx._toggle_accessory("hat:1", "Санта") is True
+        assert p_fx._toggle_accessory("hat:3", "Корона") is True
+        assert p_fx._toggle_accessory("hat:4", "Очки") is True
+        assert p_fx._toggle_accessory("hat:5", "Наушники") is False, "Max 3 accessories must be enforced!"
+        assert len(p_fx._equipped_accessories()) == 3
+        p_fx._custom_accessories_save({"Крылья": [[None] * 18 for _ in range(13)]})
+        assert "Крылья" in p_fx._custom_accessories_dict()
+        # All-mascot tinting works for color > 0
+        p_fx._cfg["color"] = 0
+        assert p_fx._tint_palette(0xFF2F6DF6, 0xFF5C94FF, 0xFF1E4CC4)[0] == 0xFF2F6DF6
+        p_fx._cfg["color"] = 1
+        assert p_fx._tint_palette(0xFF2F6DF6, 0xFF5C94FF, 0xFF1E4CC4)[0] == ns["COLOR_THEMES"][1][1]
+        # Digest clear resets all px_dig_ch_* switches
+        p_fx._tg_list_channels = lambda: [(101, "Ch1", True), (102, "Ch2", True)]
+        p_fx._digest_select_all(True)
+        assert len(p_fx._digest_channels_get()) == 2 and p_fx._cfg.get("px_dig_ch_101") is True
+        p_fx._digest_select_all(False)
+        assert len(p_fx._digest_channels_get()) == 0 and p_fx._cfg.get("px_dig_ch_101") is False and p_fx._cfg.get("px_dig_ch_102") is False
+        # AI Skills .md import & prompt injection
+        sk_path = os.path.join(tmpdir, "python_reviewer.md")
+        with open(sk_path, "w", encoding="utf-8") as sf:
+            sf.write("---\nname: reviewer\n---\nВсегда проверяй безопасность и типизацию кода.")
+        ok_sk, msg_sk = p_fx._skills_import_file(sk_path)
+        assert ok_sk and "python_reviewer" in msg_sk, msg_sk
+        assert "Всегда проверяй безопасность" in p_fx._base_persona(chat=True)
+        # Unified permissions page contains both AI matrix and agent reading/incognito
+        perm_page = p_fx._page_permissions()
+        assert len(perm_page) >= 25
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, Blur/Radius %, 3 accessories+custom, all-mascot tint, digest clear, AI Skills & unified perms verified")
 
 
 if __name__ == "__main__":

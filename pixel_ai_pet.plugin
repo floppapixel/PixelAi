@@ -1,15 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-PixelAi 4.2 — пиксельный питомец-тамагочи и AI-агент для exteraGram.
+PixelAi v0.1 — пиксельный питомец-тамагочи и AI-агент для exteraGram.
 Полноценный чат с питомцем (кнопка внизу) и история чатов, журнал реплик,
 очередь запросов к AI, реестр инструментов (файлы, правка файла, поиск по файлам,
 веб, настройки, агент), нативный function calling (DeepSeek, OpenAI, OpenRouter,
-Groq, Cloudflare, локальная llama.cpp), агент: напоминания, черновики, память
-о пользователе, план, вопрос пользователю; отправка файлов в «Избранное» или
-своего бота, режим «Авто» (сам подбирает формат ответа), разрешения агента в
-одном месте, обучение при первой установке, загрузка GGUF-моделей в 1 клик,
-редактор пиксель-арта под каждую эмоцию, индикатор работы над головой,
-каталог моделей, до 10 API-ключей с ротацией, сохранение файлов в Загрузки.
+Groq, Cloudflare, Anthropic, локальная llama.cpp/Ollama), загрузка AI-скиллов (.md/.txt),
+агент: напоминания, черновики, память о пользователе, план, вопрос пользователю;
+отправка файлов в «Избранное» или своего бота, режим «Авто», единые разрешения AI и агента,
+обучение при первой установке, загрузка GGUF-моделей, редактор спрайтов и своих аксессуаров
+(до 3 одновременно), каталог моделей, до 10 API-ключей с ротацией.
 """
 
 import ast
@@ -660,6 +659,8 @@ NUM_SETTINGS = {
     "fab_pos_x": ("int", 90, 0, 100, "Сдвиг X (%)"),
     "fab_pos_y": ("int", 82, 5, 95, "Сдвиг Y (%)"),
     "fab_alpha": ("int", 100, 30, 100, "Непрозрачность (%)"),
+    "ui_blur_pct": ("int", 55, 0, 100, "Сила Blur (%)"),
+    "ui_radius_pct": ("int", 65, 0, 100, "Скругление углов (%)"),
 }
 # Селекторы-числа: key -> (по умолчанию, мин, макс, подпись)
 INT_SETTINGS = {
@@ -669,21 +670,23 @@ INT_SETTINGS = {
     "ai_send_mode": (1, 0, 2, "отправка файла: 0 нельзя, 1 с подтверждения, 2 сразу"),
     "ai_file_dest": (0, 0, 2, "куда отправлять файлы: 0 Избранное, 1 свой бот, 2 открытый чат"),
     "size": (1, 0, 2, "размер 0-2"),
-    "color": (0, 0, 5, "окрас 0-5"),
-    "pet_mascot": (0, 0, 3, "маскот: 0 Claude, 1 Codex, 2 Gemini, 3 DeepSeek-тян"),
+    "color": (0, 0, 7, "окрас 0-7"),
+    "pet_mascot": (0, 0, 4, "маскот: 0 PixelBot, 1 Codex, 2 Gemini, 3 DeepSeek-тян, 4 Claude Code"),
     "pet_hat": (0, 0, 11, "аксессуар 0-11 (6-11 из магазина за монетки)"),
     "sleep": (1, 0, 3, "засыпает: 0 минута, 1 три, 2 десять, 3 никогда"),
     "fab_preset": (0, 0, 5, "позиция кнопки чата 0-5"),
     "fab_size": (1, 0, 2, "размер кнопки чата 0-2"),
     "digest_hour": (9, 0, 23, "час авто-дайджеста (0-23)"),
     "ui_theme": (0, 0, 3, "тема UI: 0 авто, 1 OLED, 2 Blur, 3 светлая"),
-    "ui_accent": (0, 0, 6, "акцент UI: 0 синий, 1 оранж, 2 сапфир, 3 фиолет, 4 изумруд, 5 розовый, 6 золото"),
-    "ui_bg_style": (0, 0, 3, "фон чата: 0 чистый, 1 градиент, 2 мягкий тон, 3 Blur"),
-    "ui_bubble_style": (0, 0, 2, "стиль пузырей: 0 Telegram, 1 Blur, 2 Минимал"),
-    "ui_pet_bubble": (0, 0, 2, "облачко питомца: 0 пилюля, 1 ретро-пиксель, 2 Blur"),
+    "ui_accent": (0, 0, 6, "акцент UI: 0 синий, 1 оранж, 2 сапфир, 3 сталь, 4 изумруд, 5 коралл, 6 золото"),
+    "ui_bg_style": (1, 0, 3, "фон чата: 0 чистый, 1 градиент, 2 мягкий тон, 3 Blur"),
+    "ui_bubble_style": (2, 0, 2, "стиль пузырей: 0 Telegram, 1 Blur, 2 Минимал"),
+    "ui_pet_bubble": (2, 0, 2, "облачко питомца: 0 пилюля, 1 ретро-пиксель, 2 Blur"),
     "ui_radius": (1, 0, 2, "скругление UI: 0 14dp, 1 22dp, 2 28dp"),
     "ui_font": (1, 0, 2, "размер текста UI: 0 компакт, 1 обычный, 2 крупный"),
+    "ui_chips_pos": (0, 0, 1, "плашки в чате: 0 над полем ввода, 1 внизу чата"),
 }
+UI_CHIPS_POS_ITEMS = ["Над полем ввода", "Внизу чата (под вводом)"]
 UI_THEME_ITEMS = ["Авто (Telegram)", "OLED (тёмный)", "Blur", "Светлый"]
 UI_ACCENT_ITEMS = ["Telegram Синий", "Тёплый янтарь", "Сапфир", "Сталь", "Изумруд", "Коралл", "Золото"]
 UI_ACCENT_COLORS = (0xFF3390EC, 0xFFE07A5F, 0xFF3B82F6, 0xFF546E7A, 0xFF2BAE66, 0xFFE5536A, 0xFFE89B2D)
@@ -2309,9 +2312,12 @@ class PixelAiPlugin(BasePlugin):
                           self._on_off(self._cfg.get("ai_tools_files", True)),
                           self._on_off(self._cfg.get("ai_web_tools", True))),
                       "msg_bot_commands", page=self._page_tools),
-            self._row("Разрешения AI",
-                      self._ai_perms_brief(),
-                      "msg_secret", page=self._page_ai_perms),
+            self._row("Разрешения AI и агента",
+                      "%s • чтение %s" % (self._ai_perms_brief(), self._perm_summary("read")),
+                      "msg_secret", page=self._page_permissions),
+            self._row("Скиллы AI (.md / .txt)",
+                      self._skills_brief(),
+                      "msg_view_file", fn=self._show_skills_manager),
             self._row("Агент",
                       "Напом.: %d • черн.: %d • заметок: %d" % (
                           len(self._agent_count("reminders")), len(self._agent_count("drafts")),
@@ -2330,10 +2336,11 @@ class PixelAiPlugin(BasePlugin):
             self._row("Открыть чат с питомцем", "Вопросы, код, файлы, игры",
                       "msg_discussion", fn=self._open_full_chat),
             self._row("Стиль и тема UI",
-                      "%s • углы %s" % (
+                      "%s • углы %d%% • Blur %s" % (
                           UI_THEME_ITEMS[clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, len(UI_THEME_ITEMS) - 1)].split(" ")[0],
-                          UI_RADIUS_ITEMS[clamp(as_int(self._cfg.get("ui_radius", 1), 1), 0, 2)]),
-                      "msg_colors", page=self._page_ui_style),
+                          self._nget("ui_radius_pct"),
+                          ("%d%%" % self._nget("ui_blur_pct")) if self._cfg.get("ui_blur_enabled", True) else "выкл"),
+                      "msg_theme", page=self._page_ui_style),
             self._toggle("chat_button", "Кнопка чата внизу",
                          "Зажми в чате, чтобы перетащить", "msg_plus"),
             self._row("Позиция кнопки чата",
@@ -2363,10 +2370,6 @@ class PixelAiPlugin(BasePlugin):
                       page=self._page_stats),
             Divider(),
             Header(text="Другое"),
-            self._row("Разрешения агента",
-                      "Чтение %s • действ. %s • инкогн. %d" % (
-                          self._perm_summary("read"), self._perm_summary("act"), len(self._get_incognito_set())),
-                      "msg_secret", page=self._page_permissions),
             self._row("Редактор кода и файлы", "Python/HTML, превью, Загрузки",
                       "msg_bot_commands", page=self._page_editor),
             self._row("Очистка и сброс", "Память, кэш, токены, ключи", "msg_delete",
@@ -2401,27 +2404,36 @@ class PixelAiPlugin(BasePlugin):
                   default=str(self.get_setting("ui_accent_hex", "") or ""), icon="msg_edit",
                   on_change=lambda v: self.set_setting("ui_accent_hex", str(v or "").strip())),
             Selector(key="ui_bg_style", text="Фон чата",
-                     default=clamp(as_int(self._cfg.get("ui_bg_style", 0), 0), 0, len(UI_BG_ITEMS) - 1),
+                     default=clamp(as_int(self._cfg.get("ui_bg_style", 1), 1), 0, len(UI_BG_ITEMS) - 1),
                      items=UI_BG_ITEMS, icon="msg_photo_settings",
-                     on_change=lambda v: self._on_cfg_change("ui_bg_style", clamp(as_int(v, 0), 0, len(UI_BG_ITEMS) - 1))),
+                     on_change=lambda v: self._on_cfg_change("ui_bg_style", clamp(as_int(v, 1), 0, len(UI_BG_ITEMS) - 1))),
             Selector(key="ui_bubble_style", text="Стиль пузырей",
-                     default=clamp(as_int(self._cfg.get("ui_bubble_style", 0), 0), 0, len(UI_BUBBLE_ITEMS) - 1),
+                     default=clamp(as_int(self._cfg.get("ui_bubble_style", 2), 2), 0, len(UI_BUBBLE_ITEMS) - 1),
                      items=UI_BUBBLE_ITEMS, icon="msg_discussion",
-                     on_change=lambda v: self._on_cfg_change("ui_bubble_style", clamp(as_int(v, 0), 0, len(UI_BUBBLE_ITEMS) - 1))),
+                     on_change=lambda v: self._on_cfg_change("ui_bubble_style", clamp(as_int(v, 2), 0, len(UI_BUBBLE_ITEMS) - 1))),
             Selector(key="ui_pet_bubble", text="Облачко питомца",
-                     default=clamp(as_int(self._cfg.get("ui_pet_bubble", 0), 0), 0, len(UI_PET_BUBBLE_ITEMS) - 1),
+                     default=clamp(as_int(self._cfg.get("ui_pet_bubble", 2), 2), 0, len(UI_PET_BUBBLE_ITEMS) - 1),
                      items=UI_PET_BUBBLE_ITEMS, icon="msg_discussion",
-                     on_change=lambda v: self._on_cfg_change("ui_pet_bubble", clamp(as_int(v, 0), 0, len(UI_PET_BUBBLE_ITEMS) - 1))),
-            Selector(key="ui_radius", text="Скругление углов",
+                     on_change=lambda v: self._on_cfg_change("ui_pet_bubble", clamp(as_int(v, 2), 0, len(UI_PET_BUBBLE_ITEMS) - 1))),
+            self._toggle("ui_blur_enabled", "Эффект Blur (размытие)",
+                         "Полупрозрачность шторок, капсул и облачка", "msg_photo_settings", True),
+            self._num_item("ui_blur_pct", "msg_photo_settings"),
+            Selector(key="ui_radius", text="Скругление (пресет)",
                      default=clamp(as_int(self._cfg.get("ui_radius", 1), 1), 0, len(UI_RADIUS_ITEMS) - 1),
                      items=UI_RADIUS_ITEMS, icon="msg_photo_settings",
-                     on_change=lambda v: self._on_cfg_change("ui_radius", clamp(as_int(v, 1), 0, 2))),
+                     on_change=lambda v: (self._on_cfg_change("ui_radius", clamp(as_int(v, 1), 0, 2)),
+                                          self._nset("ui_radius_pct", (45, 68, 100)[clamp(as_int(v, 1), 0, 2)]))),
+            self._num_item("ui_radius_pct", "msg_photo_settings"),
             Selector(key="ui_font", text="Размер текста",
                      default=clamp(as_int(self._cfg.get("ui_font", 1), 1), 0, len(UI_FONT_ITEMS) - 1),
                      items=UI_FONT_ITEMS, icon="msg_edit",
                      on_change=lambda v: self._on_cfg_change("ui_font", clamp(as_int(v, 1), 0, 2))),
             Divider(text="Изменения применяются сразу при открытии чата и панелей."),
-            Header(text="Чипы в чате"),
+            Header(text="Чипы и плашки в чате"),
+            Selector(key="ui_chips_pos", text="Положение плашек",
+                     default=clamp(as_int(self._cfg.get("ui_chips_pos", 0), 0), 0, len(UI_CHIPS_POS_ITEMS) - 1),
+                     items=UI_CHIPS_POS_ITEMS, icon="msg_location",
+                     on_change=lambda v: self._on_cfg_change("ui_chips_pos", clamp(as_int(v, 0), 0, 1))),
             self._toggle("chip_perm", "Чип «Права AI»", "Уровень: Review/Default/Auto/Turbo", "msg_secret", True),
             self._toggle("chip_think", "Чип «Думать»", "Уровень размышлений AI", "msg_bot", True),
             self._toggle("chip_web", "Чип «Поиск»", "Вкл/выкл веб-поиск", "msg_language", True),
@@ -2663,19 +2675,22 @@ class PixelAiPlugin(BasePlugin):
                      default=clamp(as_int(self._cfg.get("pet_mascot", 0), 0), 0, len(MASCOT_ITEMS) - 1),
                      items=MASCOT_ITEMS, icon="msg_bot",
                      on_change=lambda v: self._on_cfg_change("pet_mascot", as_int(v, 0))),
-            Selector(key="pet_hat", text="Аксессуар",
+            Selector(key="pet_hat", text="Аксессуар (слот 1)",
                      default=clamp(as_int(self._cfg.get("pet_hat", 0), 0), 0, len(PET_HAT_ITEMS) - 1),
                      items=PET_HAT_ITEMS, icon="msg_sticker",
                      on_change=lambda v: self._on_hat_select(as_int(v, 0))),
-            Selector(key="color", text="Окрас (PixelBot)", default=clamp(as_int(self._cfg.get("color", 0), 0), 0,
+            self._row("Аксессуары (до 3) и свои",
+                      "Надето: %d/3 • своих: %d" % (len(self._equipped_accessories()), len(self._custom_accessories_dict())),
+                      "msg_sticker", fn=self._show_accessories_manager),
+            Selector(key="color", text="Окрас питомца", default=clamp(as_int(self._cfg.get("color", 0), 0), 0,
                                                             len(COLOR_THEMES) - 1),
-                     items=[p[0] for p in COLOR_THEMES], icon="msg_colors",
+                     items=[p[0] for p in COLOR_THEMES], icon="msg_theme",
                      on_change=lambda v: self._on_cfg_change("color", as_int(v, 0))),
-            self._row("Редактор спрайтов",
+            self._row("Редактор спрайтов (18×13)",
                       "Свой пиксель-арт (своих: %d)" % len(self._custom_sprites_dict()),
-                      "msg_photo_settings", fn=self._show_sprite_emotions),
+                      "msg_photo_draw", fn=self._show_sprite_emotions),
             self._row("Магазин аксессуаров",
-                      "Баланс: 🪙 %d монет" % self._coins_balance(),
+                      "Баланс: %d монет (работает всегда)" % self._coins_balance(),
                       "msg_sticker", fn=self._show_pet_shop),
             self._toggle("growth_size", "Рост с уровнями",
                          "Малыш → Старейшина", "msg_sharefile", True),
@@ -3017,13 +3032,28 @@ class PixelAiPlugin(BasePlugin):
         ]
 
     def _digest_select_all(self, select=True):
+        channels = self._tg_list_channels()
+        old_sel = self._digest_channels_get()
+        all_dids = list(dict.fromkeys([did for did, _title, _is_ch in channels] + list(old_sel)))
         if select:
-            ids = [did for did, _title, _is_ch in self._tg_list_channels()]
+            ids = [did for did, _title, _is_ch in channels]
             self._digest_channels_save(ids)
+            for idx, did in enumerate(all_dids):
+                self._cfg["px_dig_ch_%d" % did] = (did in ids)
+                try:
+                    self.set_setting("px_dig_ch_%d" % did, (did in ids), reload_settings=(idx == len(all_dids) - 1))
+                except TypeError:
+                    self.set_setting("px_dig_ch_%d" % did, (did in ids))
             self._notify("Выбрано каналов: %d ✓" % len(ids))
         else:
             self._digest_channels_save([])
-            self._notify("Выбор каналов очищен")
+            for idx, did in enumerate(all_dids):
+                self._cfg["px_dig_ch_%d" % did] = False
+                try:
+                    self.set_setting("px_dig_ch_%d" % did, False, reload_settings=(idx == len(all_dids) - 1))
+                except TypeError:
+                    self.set_setting("px_dig_ch_%d" % did, False)
+            self._notify("Все каналы сняты ✓")
 
     def _page_digest_channels(self):
         selected = set(self._digest_channels_get())
@@ -3066,15 +3096,16 @@ class PixelAiPlugin(BasePlugin):
         channels = self._tg_list_channels()
         rows = [
             ("✅ Выбрать все (%d)" % len(channels),
-             lambda: (self._digest_select_all(True), self._show_digest_channel_picker())),
+             lambda: (self._digest_select_all(True), self._close_panel(immediate=True), self._show_digest_channel_picker())),
             ("⬜ Снять все",
-             lambda: (self._digest_select_all(False), self._show_digest_channel_picker())),
+             lambda: (self._digest_select_all(False), self._close_panel(immediate=True), self._show_digest_channel_picker())),
         ]
         for did, title, is_ch in channels:
             mark = "✅ " if did in selected else "⬜ "
             prefix = "📢 " if is_ch else "👥 "
             rows.append((mark + prefix + title[:42],
                          lambda d=did, on=(did not in selected): (self._digest_channel_toggle(d, on),
+                                                                   self._close_panel(immediate=True),
                                                                    self._show_digest_channel_picker())))
         self._show_list_panel("Каналы для дайджеста (%d/%d)" % (len(selected), len(channels)), rows,
                               "Отметь каналы — агент сам прочитает их с сервера Telegram.")
@@ -3245,12 +3276,13 @@ class PixelAiPlugin(BasePlugin):
         self._notify("Разрешения AI сброшены к безопасным значениям ✓")
 
     def _page_permissions(self):
-        """Все разрешения агента в одном месте: чтение, действия, инкогнито и приватность."""
+        """Единая вкладка «Разрешения AI и агента»: матрица прав AI, чтение, действия, инкогнито и приватность."""
         chat_id = self._chat_dialog or 0
         incog = self._get_incognito_set()
         mem = self._nget("ai_hist_msgs")
-        return [
-            Header(text="Чтение"),
+        return list(self._page_ai_perms()) + [
+            Divider(),
+            Header(text="Чтение и контекст"),
             self._toggle("ai_auto_incoming", "Читать чужие сообщения",
                          "Только открытый чат, без инструментов", "msg_notifications"),
             self._toggle("ai_smart", "Реакции на важное",
@@ -3268,9 +3300,7 @@ class PixelAiPlugin(BasePlugin):
             self._row("Память: %d сообщ. / %d чат." % (mem, self._nget("ai_chats_mem")),
                       "0 — не запоминает чаты", "msg_stats", page=self._page_limits),
             Divider(text="Разрешения действуют только на твои запросы: на чужие сообщения агент отвечает коротко и без инструментов."),
-            Header(text="Действия"),
-            self._row("Разрешения AI (3 режима)", self._ai_perms_brief(),
-                      "msg_secret", page=self._page_ai_perms),
+            Header(text="Действия и песочница"),
             self._toggle("ai_web_tools", "Поиск в интернете",
                          "web_search и чтение страниц", "msg_language", True),
             self._toggle("ai_tools_files", "Работа с файлами",
@@ -3292,7 +3322,7 @@ class PixelAiPlugin(BasePlugin):
             self._toggle("ai_allow_sandbox_cfg", "Менять настройки песочницы",
                          "Файлы, веб, отправка и локация", "msg_secret", False),
             Divider(),
-            Header(text="Инкогнито"),
+            Header(text="Инкогнито и приватность"),
             Selector(key="incognito_mode", text="Режим инкогнито",
                      default=as_int(self._cfg.get("incognito_mode", 0), 0), items=INCOGNITO_MODES,
                      icon="msg_secret",
@@ -3302,8 +3332,6 @@ class PixelAiPlugin(BasePlugin):
                       fn=self._toggle_current_chat_incognito),
             self._row("Очистить исключения", "В списке: %d" % len(incog), "msg_delete",
                       fn=self._clear_incognito_chats),
-            Divider(),
-            Header(text="Приватность"),
             self._toggle("privacy_log", "Локальный дневник",
                          "Только на телефоне, в сеть не идёт", "msg_recent", True),
             Divider(text="API-ключи хранятся в локальных настройках плагина. Не передавай файл настроек посторонним."),
@@ -4946,7 +4974,7 @@ class PixelAiPlugin(BasePlugin):
             state["kind"], state["bytes"] = kind, start
             pos, next_note, saved_at = start, 0, time.monotonic()
             try:
-                headers = {"User-Agent": "Mozilla/5.0 (Android 14; Mobile) PixelAi/4.2"}
+                headers = {"User-Agent": "Mozilla/5.0 (Android 14; Mobile) PixelAi/0.1"}
                 if start:
                     headers["Range"] = "bytes=%d-" % start          # докачка с места обрыва
                 response = urllib.request.build_opener(_SafeRedirect()).open(
@@ -6417,47 +6445,219 @@ class PixelAiPlugin(BasePlugin):
         self._show_list_panel("🎨 Спрайты и скины (18×13)", rows,
                               "Рисуй спрайты под каждую эмоцию и делись готовым скином кодом PXS1:… с другими!")
 
-    def _open_sprite_editor(self, emotion, label):
-        self._on_ui(lambda: self._build_sprite_editor(emotion, label))
+    # -------------------- свои аксессуары (до 3 одновременно) --------------------
 
-    def _build_sprite_editor(self, emotion, label):
+    def _custom_accessories_dict(self):
+        cached = getattr(self, "_custom_acc_cache", None)
+        if isinstance(cached, dict):
+            return cached
+        out = {}
+        try:
+            raw = str(self.get_setting("px_custom_acc_json", "") or "").strip()
+            data = json.loads(raw) if raw else {}
+            if isinstance(data, dict):
+                for name, rows in data.items():
+                    if isinstance(rows, list) and len(rows) == GRID_H:
+                        grid = []
+                        for row in rows:
+                            if isinstance(row, list) and len(row) == GRID_W:
+                                grid.append([self._parse_hex_color(c) for c in row])
+                        if len(grid) == GRID_H:
+                            out[str(name)[:24]] = grid
+        except Exception:
+            out = {}
+        self._custom_acc_cache = out
+        return out
+
+    def _custom_accessories_save(self, data):
+        self._custom_acc_cache = dict(data)
+        encoded = {}
+        for name, grid in data.items():
+            encoded[str(name)[:24]] = [[("%08X" % (c & 0xFFFFFFFF)) if c is not None else "" for c in row] for row in grid]
+        try:
+            self.set_setting("px_custom_acc_json", json.dumps(encoded, ensure_ascii=False))
+        except Exception as e:
+            log("[%s] custom acc save: %s" % (__id__, e))
+        if isinstance(getattr(self, "_frames", None), dict):
+            self._frames.clear()
+        self._frame_key = None
+
+    def _equipped_accessories(self):
+        """Список надетых аксессуаров (максимум 3): элементы 'hat:N' или 'acc:Имя'."""
+        raw = str(self.get_setting("px_equipped_acc_json", "") or "").strip()
+        out = []
+        if raw:
+            try:
+                arr = json.loads(raw)
+                if isinstance(arr, list):
+                    for item in arr:
+                        s = str(item or "").strip()
+                        if s and s not in out and (s.startswith("hat:") or s.startswith("acc:")):
+                            out.append(s)
+            except Exception:
+                out = []
+        legacy_hat = clamp(as_int(self._cfg.get("pet_hat", 0), 0), 0, len(PET_HAT_ITEMS) - 1)
+        if not raw and legacy_hat > 0:
+            out = ["hat:%d" % legacy_hat]
+        return out[:3]
+
+    def _save_equipped_accessories(self, items):
+        cleaned = []
+        for it in (items or []):
+            s = str(it or "").strip()
+            if s and s not in cleaned and (s.startswith("hat:") or s.startswith("acc:")):
+                cleaned.append(s)
+        cleaned = cleaned[:3]
+        try:
+            self.set_setting("px_equipped_acc_json", json.dumps(cleaned, ensure_ascii=False))
+        except Exception:
+            pass
+        # Синхронизируем слот 1 с pet_hat для совместимости с настройками и экспортом скинов
+        first_hat = 0
+        for s in cleaned:
+            if s.startswith("hat:"):
+                first_hat = clamp(as_int(s[4:], 0), 0, len(PET_HAT_ITEMS) - 1)
+                break
+        self._cfg["pet_hat"] = first_hat
+        try:
+            self.set_setting("pet_hat", first_hat)
+        except Exception:
+            pass
+        if isinstance(getattr(self, "_frames", None), dict):
+            self._frames.clear()
+        self._frame_key = None
+
+    def _toggle_accessory(self, acc_key, label=""):
+        cur = list(self._equipped_accessories())
+        if acc_key in cur:
+            cur.remove(acc_key)
+            self._save_equipped_accessories(cur)
+            self._notify("Снято: %s (%d/3)" % (label or acc_key, len(cur)))
+            return True
+        if len(cur) >= 3:
+            self._notify("Максимум 3 аксессуара одновременно — сними один сначала")
+            return False
+        cur.append(acc_key)
+        self._save_equipped_accessories(cur)
+        self._notify("Надето: %s (%d/3) ✓" % (label or acc_key, len(cur)))
+        return True
+
+    def _show_accessories_manager(self):
+        cur = self._equipped_accessories()
+        owned_h = set(self._wallet_load().get("hats") or [])
+        custom_acc = self._custom_accessories_dict()
+        rows = [
+            ("✚ Создать свой аксессуар (18×13)\nНарисовать шапку, очки, шарф поверх питомца",
+             lambda: (self._close_panel(immediate=True), self._prompt_new_accessory())),
+        ]
+        if cur:
+            rows.append(("🗑 Снять все аксессуары (%d/3)" % len(cur),
+                         lambda: (self._save_equipped_accessories([]), self._close_panel(immediate=True), self._show_accessories_manager())))
+        for name in sorted(custom_acc.keys()):
+            key = "acc:" + name
+            on = key in cur
+            rows.append((("✓ " if on else "🖌 ") + "%s (свой)%s\nНажми — %s" % (name, " · надето" if on else "", "снять" if on else "надеть"),
+                         lambda k=key, n=name: (self._toggle_accessory(k, n), self._close_panel(immediate=True), self._show_accessories_manager())))
+            rows.append(("✎ Редактировать «%s»" % name,
+                         lambda n=name: (self._close_panel(immediate=True), self._open_accessory_editor(n))))
+        for hid in range(1, len(PET_HAT_ITEMS)):
+            if hid >= 6 and hid not in owned_h:
+                continue
+            key = "hat:%d" % hid
+            on = key in cur
+            title = PET_HAT_ITEMS[hid]
+            rows.append((("✓ " if on else "🎨 ") + "%s%s" % (title, " · надето" if on else ""),
+                         lambda k=key, t=title: (self._toggle_accessory(k, t), self._close_panel(immediate=True), self._show_accessories_manager())))
+        rows.append(("🛍 Магазин аксессуаров\nОткрыть новые за монетки", lambda: (self._close_panel(immediate=True), self._show_pet_shop())))
+        self._show_list_panel("Аксессуары (%d из 3)" % len(cur), rows,
+                              "Можно надеть до 3 аксессуаров одновременно — включая свои, нарисованные в редакторе!")
+
+    def _prompt_new_accessory(self):
+        def start_draw():
+            name = str(self.get_setting("px_new_acc_name_tmp", "") or "").strip()[:24]
+            self.set_setting("px_new_acc_name_tmp", "")
+            if not name:
+                name = "Аксессуар %d" % (len(self._custom_accessories_dict()) + 1)
+            self._open_accessory_editor(name)
+        self._show_input("Новый аксессуар", [
+            {"key": "px_new_acc_name_tmp", "hint": "Название аксессуара",
+             "placeholder": "Например: Корона, Очки, Крылья", "value": ""},
+        ], start_draw)
+
+    def _open_accessory_editor(self, acc_name):
+        self._on_ui(lambda: self._build_sprite_editor(acc_name, acc_name, mode="accessory"))
+
+    def _open_sprite_editor(self, emotion, label):
+        self._on_ui(lambda: self._build_sprite_editor(emotion, label, mode="sprite"))
+
+    def _build_sprite_editor(self, emotion, label, mode="sprite"):
+        """Переработанная пиксельная студия в стиле Telegram 2026: для спрайтов питомца и своих аксессуаров."""
         activity = self._current_activity()
         if activity is None:
             return
-        self._close_panel()
-        sprites = self._custom_sprites_dict()
-        if emotion in sprites:
-            grid = [list(row) for row in sprites[emotion]]
+        self._close_panel(immediate=True)
+        is_acc = (mode == "accessory")
+        if is_acc:
+            acc_map = self._custom_accessories_dict()
+            grid = [list(r) for r in acc_map[emotion]] if emotion in acc_map else [[None] * GRID_W for _ in range(GRID_H)]
+            ghost = self._builtin_grid("default")
         else:
-            grid = self._builtin_grid(emotion)
+            sprites = self._custom_sprites_dict()
+            grid = [list(row) for row in sprites[emotion]] if emotion in sprites else self._builtin_grid(emotion)
+            ghost = None
         _, body_col, _ = self._palette()
-        state = {"color": body_col}
+        state = {"color": body_col, "show_ghost": is_acc, "undo": []}
 
-        root = self._overlay_root(activity)
+        pal = self._ui_palette()
+        glass = bool(pal.get("glass"))
+        top_safe, bot_safe, sw, sh = self._safe_insets(activity)
+        root = self._overlay_root(activity, on_dismiss=self._close_panel)
         card = LinearLayout(activity)
         card.setOrientation(LinearLayout.VERTICAL)
-        card.setBackground(self._card_bg())
-        pad = AndroidUtilities.dp(12)
-        card.setPadding(pad, pad, pad, pad)
+        card.setClickable(True)
+        card.setBackground(self._sheet_bg(floating=glass))
+        try:
+            card.setElevation(float(AndroidUtilities.dp(14)))
+        except Exception:
+            pass
+        pad = AndroidUtilities.dp(16)
+        card.setPadding(pad, 0, pad, AndroidUtilities.dp(14) if glass else (bot_safe + AndroidUtilities.dp(14)))
+        hbar, hlp = self._sheet_handle(activity, root=root, card=card, on_dismiss=self._close_panel)
+        card.addView(hbar, hlp)
 
+        # Заголовок в стиле Telegram 2026 (без эмодзи и с нативным крестиком)
+        hrow = LinearLayout(activity)
+        hrow.setOrientation(LinearLayout.HORIZONTAL)
+        hrow.setGravity(Gravity.CENTER_VERTICAL)
+        self._attach_sheet_drag(hrow, root, card, self._close_panel)
+        hcol = LinearLayout(activity)
+        hcol.setOrientation(LinearLayout.VERTICAL)
         head = TextView(activity)
-        head.setText("🎨 %s (18×13)" % label)
-        head.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.0)
-        head.setTextColor(self._col(Theme.key_windowBackgroundWhiteBlackText, 0xFF111111))
-        card.addView(head, LinearLayout.LayoutParams(-1, -2))
-
+        head.setText(("Аксессуар · %s" if is_acc else "Спрайт · %s") % str(label))
+        self._typo(head, "sheet_title", pal["fd"])
+        head.setTextColor(pal["text"])
+        head.setSingleLine(True)
+        head.setEllipsize(TextUtils.TruncateAt.END)
+        hcol.addView(head, LinearLayout.LayoutParams(-1, -2))
         sub = TextView(activity)
-        sub.setText("Води пальцем по сетке, чтобы рисовать. Первый цвет — ластик.")
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5)
-        sub.setTextColor(self._col(Theme.key_windowBackgroundWhiteGrayText, 0xFF888888))
-        card.addView(sub, LinearLayout.LayoutParams(-1, -2))
+        sub.setText("Рисуй пальцем поверх силуэта питомца (18×13)" if is_acc else "Води пальцем по сетке 18×13 · первый кружок — ластик")
+        self._typo(sub, "row_sub", pal["fd"])
+        sub.setTextColor(pal["sub"])
+        hcol.addView(sub, LinearLayout.LayoutParams(-1, -2))
+        hrow.addView(hcol, LinearLayout.LayoutParams(0, -2, 1.0))
+        hrow.addView(self._nav_icon_btn(activity, "✕", self._close_panel, 38, bg=0, fg=pal["sub"],
+                                        icon=("msg_close", "ic_close_white"), icon_dp=20),
+                     LinearLayout.LayoutParams(AndroidUtilities.dp(38), AndroidUtilities.dp(38)))
+        card.addView(hrow, LinearLayout.LayoutParams(-1, -2))
 
-        top_safe, bot_safe, sw, sh = self._safe_insets(activity)
-        avail_w = max(AndroidUtilities.dp(200), sw - AndroidUtilities.dp(56))
-        avail_h = max(AndroidUtilities.dp(150), sh - top_safe - bot_safe - AndroidUtilities.dp(250))
+        avail_w = max(AndroidUtilities.dp(220), sw - AndroidUtilities.dp(48))
+        avail_h = max(AndroidUtilities.dp(160), sh - top_safe - bot_safe - AndroidUtilities.dp(290))
         cell = max(10, min(int(avail_w // GRID_W), int(avail_h // GRID_H)))
         cw, ch = cell * GRID_W, cell * GRID_H
 
+        canvas_wrap = FrameLayout(activity)
+        canvas_wrap.setBackground(self._round_bg(as_java_color(0xFF14161B), 14, pal["rim"]))
+        canvas_wrap.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4))
         img = ImageView(activity)
         img.setScaleType(ImageView.ScaleType.FIT_XY)
 
@@ -6465,18 +6665,24 @@ class PixelAiPlugin(BasePlugin):
             bmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
             canvas = Canvas(bmp)
             paint = Paint()
-            c_light = as_java_color(0xFF2B2D33)
-            c_dark = as_java_color(0xFF23252A)
-            c_grid = as_java_color(0xFF3E424B)
+            c_light = as_java_color(0xFF23252B if pal["dark"] else 0xFFE6E9F0)
+            c_dark = as_java_color(0xFF1C1E24 if pal["dark"] else 0xFFD9DDE6)
+            c_grid = as_java_color(0x28FFFFFF if pal["dark"] else 0x22000000)
             for y in range(GRID_H):
                 for x in range(GRID_W):
-                    val = grid[y][x]
-                    if val is None:
-                        paint.setColor(jint(c_light if (x + y) % 2 == 0 else c_dark))
-                    else:
-                        paint.setColor(jint(as_java_color(val)))
+                    paint.setColor(jint(c_light if (x + y) % 2 == 0 else c_dark))
                     canvas.drawRect(float(x * cell), float(y * cell),
                                     float((x + 1) * cell), float((y + 1) * cell), paint)
+                    if state["show_ghost"] and ghost is not None and ghost[y][x] is not None:
+                        gc = (int(ghost[y][x]) & 0xFFFFFF) | 0x4D000000
+                        paint.setColor(jint(as_java_color(gc)))
+                        canvas.drawRect(float(x * cell), float(y * cell),
+                                        float((x + 1) * cell), float((y + 1) * cell), paint)
+                    val = grid[y][x]
+                    if val is not None:
+                        paint.setColor(jint(as_java_color(val)))
+                        canvas.drawRect(float(x * cell), float(y * cell),
+                                        float((x + 1) * cell), float((y + 1) * cell), paint)
             paint.setColor(jint(c_grid))
             paint.setStrokeWidth(1.0)
             for x in range(GRID_W + 1):
@@ -6485,47 +6691,62 @@ class PixelAiPlugin(BasePlugin):
                 canvas.drawLine(0.0, float(y * cell), float(cw), float(y * cell), paint)
             img.setImageBitmap(bmp)
 
+        def push_undo():
+            state["undo"].append([list(r) for r in grid])
+            if len(state["undo"]) > 24:
+                del state["undo"][:8]
+
         def on_touch(tx, ty):
             col = int(tx // cell)
             row = int(ty // cell)
             if 0 <= col < GRID_W and 0 <= row < GRID_H:
                 if grid[row][col] != state["color"]:
+                    push_undo()
                     grid[row][col] = state["color"]
                     redraw()
 
         self._sprite_touch = SpriteCanvasTouchListener(on_touch)
         img.setOnTouchListener(self._sprite_touch)
         redraw()
-        img_lp = LinearLayout.LayoutParams(cw, ch)
-        img_lp.gravity = Gravity.CENTER_HORIZONTAL
-        img_lp.topMargin = AndroidUtilities.dp(8)
-        card.addView(img, img_lp)
+        canvas_wrap.addView(img, FrameLayout.LayoutParams(cw, ch))
+        cw_lp = LinearLayout.LayoutParams(-2, -2)
+        cw_lp.gravity = Gravity.CENTER_HORIZONTAL
+        cw_lp.topMargin = AndroidUtilities.dp(10)
+        card.addView(canvas_wrap, cw_lp)
 
-        # Палитра цветов
+        # Круглая скроллируемая палитра (18 цветов + ластик с белым кольцом выбора)
+        extra_colors = (
+            (0xFF3390EC, "Telegram"), (0xFF5856D6, "Индиго"), (0xFFAF52DE, "Фиолет"),
+            (0xFF34C759, "Зелёный"), (0xFF00D4FF, "Циан"), (0xFF8D6E63, "Коричневый"),
+        )
+        full_palette = list(SPRITE_PALETTE) + [c for c in extra_colors if all(c[0] != x[0] for x in SPRITE_PALETTE)]
         pal_scroll = HorizontalScrollView(activity)
+        pal_scroll.setHorizontalScrollBarEnabled(False)
         pal_row = LinearLayout(activity)
         pal_row.setOrientation(LinearLayout.HORIZONTAL)
+        pal_row.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2))
         swatches = []
-        sw_size = AndroidUtilities.dp(30)
-        sw_gap = AndroidUtilities.dp(6)
+        sw_size = AndroidUtilities.dp(34)
+        sw_gap = AndroidUtilities.dp(8)
 
         def refresh_palette():
             for view, col in swatches:
                 bg = GradientDrawable()
-                bg.setCornerRadius(float(AndroidUtilities.dp(8)))
-                bg.setColor(jint(as_java_color(col if col is not None else 0xFF2B2D33)))
+                bg.setShape(GradientDrawable.OVAL)
+                bg.setColor(jint(as_java_color(col if col is not None else 0xFF282B33)))
                 selected = (state["color"] == col)
                 bg.setStroke(AndroidUtilities.dp(3 if selected else 1),
-                             jint(as_java_color(0xFF00E676 if selected else 0xFF666666)))
+                             jint(as_java_color(0xFFFFFFFF if selected else (0x38FFFFFF if pal["dark"] else 0x26000000))))
                 view.setBackground(bg)
 
-        for col, _cname in SPRITE_PALETTE:
+        for col, _cname in full_palette:
             btn = TextView(activity)
-            btn.setText("✕" if col is None else "")
+            btn.setText("×" if col is None else "")
             btn.setGravity(Gravity.CENTER)
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.0)
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.0)
             btn.setTextColor(jint(as_java_color(0xFFFFFFFF)))
-            btn.setOnClickListener(self._keep_listener(ClickProxy(lambda _v, c=col: (state.__setitem__("color", c), refresh_palette())), "ui"))
+            btn.setOnClickListener(self._keep_listener(ClickProxy(lambda v, c=col: (
+                self._anim_tap_bounce(v), state.__setitem__("color", c), refresh_palette())), "ui"))
             swatches.append((btn, col))
             lp = LinearLayout.LayoutParams(sw_size, sw_size)
             lp.rightMargin = sw_gap
@@ -6533,71 +6754,118 @@ class PixelAiPlugin(BasePlugin):
         refresh_palette()
         pal_scroll.addView(pal_row)
         pal_lp = LinearLayout.LayoutParams(-1, -2)
-        pal_lp.topMargin = AndroidUtilities.dp(10)
+        pal_lp.topMargin = AndroidUtilities.dp(12)
         card.addView(pal_scroll, pal_lp)
 
-        # Инструменты редактирования
-        tools_row = LinearLayout(activity)
-        tools_row.setOrientation(LinearLayout.HORIZONTAL)
+        # Компактная строка инструментов в 1 ряд (без переносов слов и без эмодзи!)
+        def do_undo():
+            if state["undo"]:
+                prev = state["undo"].pop()
+                for y in range(GRID_H):
+                    grid[y] = list(prev[y])
+                redraw()
 
         def do_builtin():
-            src = self._builtin_grid(emotion)
-            for y in range(GRID_H):
-                grid[y] = list(src[y])
+            push_undo()
+            if is_acc:
+                state["show_ghost"] = not state["show_ghost"]
+            else:
+                src = self._builtin_grid(emotion)
+                for y in range(GRID_H):
+                    grid[y] = list(src[y])
             redraw()
 
         def do_mirror():
+            push_undo()
             for y in range(GRID_H):
                 grid[y] = list(reversed(grid[y]))
             redraw()
 
         def do_clear():
+            push_undo()
             for y in range(GRID_H):
                 grid[y] = [None] * GRID_W
             redraw()
 
-        for title_btn, fn_btn in (("📋 База", do_builtin), ("↔ Отразить", do_mirror), ("🗑 Очистить", do_clear)):
-            b = self._make_button(activity, title_btn, fn_btn)
+        tools_row = LinearLayout(activity)
+        tools_row.setOrientation(LinearLayout.HORIZONTAL)
+        tool_defs = (
+            ("Откат", do_undo),
+            ("Силуэт" if is_acc else "База", do_builtin),
+            ("Отразить", do_mirror),
+            ("Очистить", do_clear),
+        )
+        for ti, (title_btn, fn_btn) in enumerate(tool_defs):
+            b = self._make_button(activity, title_btn, fn_btn, small=True)
+            b.setSingleLine(True)
+            b.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8))
             blp = LinearLayout.LayoutParams(0, -2, 1.0)
-            blp.rightMargin = AndroidUtilities.dp(4)
+            if ti < len(tool_defs) - 1:
+                blp.rightMargin = AndroidUtilities.dp(6)
             tools_row.addView(b, blp)
         tlp = LinearLayout.LayoutParams(-1, -2)
-        tlp.topMargin = AndroidUtilities.dp(8)
+        tlp.topMargin = AndroidUtilities.dp(10)
         card.addView(tools_row, tlp)
 
-        # Сохранение / сброс / назад
+        # Нижний ряд: Сброс/Удалить + главная синяя кнопка «Сохранить»
         def do_save():
-            data = dict(self._custom_sprites_dict())
-            data[emotion] = [list(r) for r in grid]
-            self._custom_sprites_save(data)
-            self._notify("Спрайт «%s» сохранён ✓" % label)
-            if emotion != "default":
-                self._set_expr(emotion, 3.0)
-            self._show_sprite_emotions()
+            if is_acc:
+                data = dict(self._custom_accessories_dict())
+                data[emotion] = [list(r) for r in grid]
+                self._custom_accessories_save(data)
+                key = "acc:" + emotion
+                cur = self._equipped_accessories()
+                if key not in cur and len(cur) < 3:
+                    cur.append(key)
+                    self._save_equipped_accessories(cur)
+                self._notify("Аксессуар «%s» сохранён ✓" % label)
+                self._show_accessories_manager()
+            else:
+                data = dict(self._custom_sprites_dict())
+                data[emotion] = [list(r) for r in grid]
+                self._custom_sprites_save(data)
+                self._notify("Спрайт «%s» сохранён ✓" % label)
+                if emotion != "default":
+                    self._set_expr(emotion, 3.0)
+                self._show_sprite_emotions()
 
         def do_reset():
-            data = dict(self._custom_sprites_dict())
-            data.pop(emotion, None)
-            self._custom_sprites_save(data)
-            self._notify("Эмоция «%s» возвращена к стандартной" % label)
-            self._show_sprite_emotions()
+            if is_acc:
+                data = dict(self._custom_accessories_dict())
+                data.pop(emotion, None)
+                self._custom_accessories_save(data)
+                cur = [x for x in self._equipped_accessories() if x != ("acc:" + emotion)]
+                self._save_equipped_accessories(cur)
+                self._notify("Аксессуар «%s» удалён" % label)
+                self._show_accessories_manager()
+            else:
+                data = dict(self._custom_sprites_dict())
+                data.pop(emotion, None)
+                self._custom_sprites_save(data)
+                self._notify("Эмоция «%s» возвращена к стандартной" % label)
+                self._show_sprite_emotions()
 
         act_row = LinearLayout(activity)
         act_row.setOrientation(LinearLayout.HORIZONTAL)
-        for title_btn, fn_btn in (("💾 Сохранить", do_save), ("↩ Сброс", do_reset),
-                                  ("← Назад", self._show_sprite_emotions)):
-            b = self._make_button(activity, title_btn, fn_btn)
-            blp = LinearLayout.LayoutParams(0, -2, 1.0)
-            blp.rightMargin = AndroidUtilities.dp(4)
-            act_row.addView(b, blp)
+        b_rst = self._make_button(activity, "Удалить" if is_acc else "Сбросить", do_reset)
+        b_rst.setSingleLine(True)
+        rlp = LinearLayout.LayoutParams(0, -2, 0.9)
+        rlp.rightMargin = AndroidUtilities.dp(8)
+        act_row.addView(b_rst, rlp)
+        b_save = self._make_button(activity, "Сохранить", do_save, accent=True)
+        b_save.setSingleLine(True)
+        act_row.addView(b_save, LinearLayout.LayoutParams(0, -2, 1.5))
         alp = LinearLayout.LayoutParams(-1, -2)
-        alp.topMargin = AndroidUtilities.dp(8)
+        alp.topMargin = AndroidUtilities.dp(10)
         card.addView(act_row, alp)
 
         clp = FrameLayout.LayoutParams(-1, -2)
-        clp.gravity = Gravity.CENTER
-        margin = AndroidUtilities.dp(14)
-        clp.setMargins(margin, margin, margin, margin)
+        clp.gravity = Gravity.BOTTOM
+        if glass:
+            margin = AndroidUtilities.dp(12)
+            clp.setMargins(margin, top_safe + AndroidUtilities.dp(20), margin, bot_safe + AndroidUtilities.dp(10))
+        else:
+            clp.setMargins(0, top_safe + AndroidUtilities.dp(20), 0, 0)
         root.addView(card, clp)
         activity.getWindow().getDecorView().addView(root, FrameLayout.LayoutParams(-1, -1))
         self._panel = root
@@ -6606,9 +6874,9 @@ class PixelAiPlugin(BasePlugin):
         self._bring_pet_to_front()
 
     def _draw_pet_hat(self, canvas, bmp_w, bmp_h):
-        """Рисует выбранный аксессуар (шапка, кепка, корона, очки, наушники) поверх любого маскота."""
-        hat = clamp(as_int(self._cfg.get("pet_hat", 0), 0), 0, len(PET_HAT_ITEMS) - 1)
-        if hat == 0:
+        """Рисует до 3 надетых аксессуаров одновременно (встроенные шапки/очки/шарф + пользовательские 18×13)."""
+        equipped = self._equipped_accessories()
+        if not equipped:
             return
         paint = Paint()
         ux = float(bmp_w) / float(GRID_W)
@@ -6618,63 +6886,80 @@ class PixelAiPlugin(BasePlugin):
             paint.setColor(jint(as_java_color(color)))
             canvas.drawRect(x0 * ux, y0 * uy, x1 * ux, y1 * uy, paint)
 
-        if hat == 1:    # 🎅 Новогодняя шапка
-            px(5, 0, 13, 1, 0xFFE53935)
-            px(4, 1, 14, 2.5, 0xFFD32F2F)
-            px(3.5, 2.2, 14.5, 3.2, 0xFFFFFFFF)
-            px(13, 0.5, 15, 2.2, 0xFFFFFFFF)
-        elif hat == 2:  # 🧢 Кепка PAi
-            px(4, 0.2, 13.5, 2.2, 0xFF2D313A)
-            px(4, 1.4, 15.5, 2.4, 0xFF14161A)
-            for cx in (5, 7, 9, 11):
-                px(cx, 1.0, cx + 1, 1.8, 0xFF0E1015)
-            px(14, 0.8, 15.2, 1.6, 0xFFFFE800)
-        elif hat == 3:  # 👑 Корона
-            px(5, 1.4, 13, 2.8, 0xFFFFD54F)
-            px(5, 0.2, 6.5, 1.6, 0xFFFFCA28)
-            px(8.2, 0.0, 9.8, 1.6, 0xFFFFD54F)
-            px(11.5, 0.2, 13, 1.6, 0xFFFFCA28)
-            px(8.6, 1.6, 9.4, 2.3, 0xFFE53935)
-        elif hat == 4:  # 😎 Очки
-            px(4.5, 4.4, 8.5, 6.2, 0xFF111318)
-            px(9.5, 4.4, 13.5, 6.2, 0xFF111318)
-            px(8.5, 4.8, 9.5, 5.4, 0xFF2B303A)
-            px(5.2, 4.7, 6.4, 5.2, 0x88FFFFFF)
-            px(10.2, 4.7, 11.4, 5.2, 0x88FFFFFF)
-        elif hat == 5:  # 🎧 Наушники
-            px(3.5, 0.5, 14.5, 1.5, 0xFF2D313A)
-            px(2.0, 3.2, 3.6, 7.0, 0xFF3390EC)
-            px(14.4, 3.2, 16.0, 7.0, 0xFF3390EC)
-            px(2.5, 1.2, 3.4, 3.4, 0xFF474D59)
-            px(14.6, 1.2, 15.5, 3.4, 0xFF474D59)
-        elif hat == 6:  # 😇 Нимб (магазин)
-            px(5.0, 0.2, 13.0, 1.2, 0xFFFFE082)
-            px(6.0, 0.0, 12.0, 0.8, 0xFFFFF8E1)
-            px(5.5, 1.0, 12.5, 1.6, 0xFFFFCA28)
-        elif hat == 7:  # 🐱 Кошачьи ушки (магазин)
-            px(3.5, 0.5, 6.2, 3.0, 0xFF2B2F3A)
-            px(4.2, 1.2, 5.6, 2.6, 0xFFFF8AB5)
-            px(11.8, 0.5, 14.5, 3.0, 0xFF2B2F3A)
-            px(12.4, 1.2, 13.8, 2.6, 0xFFFF8AB5)
-        elif hat == 8:  # 🧣 Шарфик (магазин)
-            px(4.2, 8.6, 13.8, 10.1, 0xFFE53935)
-            px(5.0, 8.9, 13.0, 9.5, 0xFFFFCDD2)
-            px(11.2, 9.8, 13.4, 12.2, 0xFFD32F2F)
-            px(11.6, 10.6, 13.0, 11.2, 0xFFFFCDD2)
-        elif hat == 9:  # 🕶 Матрица (магазин)
-            px(4.2, 4.4, 8.6, 6.2, 0xFF0A140F)
-            px(9.4, 4.4, 13.8, 6.2, 0xFF0A140F)
-            px(8.6, 4.8, 9.4, 5.4, 0xFF00E676)
-            px(5.0, 4.8, 7.6, 5.3, 0xFF00E676)
-            px(10.2, 4.8, 12.8, 5.3, 0xFF00E676)
-        elif hat == 10:  # 🎩 Цилиндр (магазин)
-            px(5.2, 0.0, 12.8, 2.6, 0xFF1A1D24)
-            px(5.2, 1.9, 12.8, 2.6, 0xFFE53935)
-            px(3.2, 2.4, 14.8, 3.3, 0xFF111318)
-        elif hat == 11:  # 🎀 Бантик (магазин)
-            px(6.0, 0.6, 8.4, 2.6, 0xFFFF4F8B)
-            px(9.6, 0.6, 12.0, 2.6, 0xFFFF4F8B)
-            px(8.2, 1.0, 9.8, 2.2, 0xFFFF80AB)
+        custom_acc = None
+        for acc_key in equipped[:3]:
+            if acc_key.startswith("acc:"):
+                if custom_acc is None:
+                    custom_acc = self._custom_accessories_dict()
+                grid = custom_acc.get(acc_key[4:])
+                if grid:
+                    for gy in range(GRID_H):
+                        row = grid[gy]
+                        for gx in range(GRID_W):
+                            col = row[gx]
+                            if col is not None:
+                                px(gx, gy, gx + 1, gy + 1, col)
+                continue
+            if not acc_key.startswith("hat:"):
+                continue
+            hat = clamp(as_int(acc_key[4:], 0), 0, len(PET_HAT_ITEMS) - 1)
+            if hat == 1:    # Новогодняя шапка
+                px(5, 0, 13, 1, 0xFFE53935)
+                px(4, 1, 14, 2.5, 0xFFD32F2F)
+                px(3.5, 2.2, 14.5, 3.2, 0xFFFFFFFF)
+                px(13, 0.5, 15, 2.2, 0xFFFFFFFF)
+            elif hat == 2:  # Кепка PAi
+                px(4, 0.2, 13.5, 2.2, 0xFF2D313A)
+                px(4, 1.4, 15.5, 2.4, 0xFF14161A)
+                for cx in (5, 7, 9, 11):
+                    px(cx, 1.0, cx + 1, 1.8, 0xFF0E1015)
+                px(14, 0.8, 15.2, 1.6, 0xFFFFE800)
+            elif hat == 3:  # Корона
+                px(5, 1.4, 13, 2.8, 0xFFFFD54F)
+                px(5, 0.2, 6.5, 1.6, 0xFFFFCA28)
+                px(8.2, 0.0, 9.8, 1.6, 0xFFFFD54F)
+                px(11.5, 0.2, 13, 1.6, 0xFFFFCA28)
+                px(8.6, 1.6, 9.4, 2.3, 0xFFE53935)
+            elif hat == 4:  # Очки
+                px(4.5, 4.4, 8.5, 6.2, 0xFF111318)
+                px(9.5, 4.4, 13.5, 6.2, 0xFF111318)
+                px(8.5, 4.8, 9.5, 5.4, 0xFF2B303A)
+                px(5.2, 4.7, 6.4, 5.2, 0x88FFFFFF)
+                px(10.2, 4.7, 11.4, 5.2, 0x88FFFFFF)
+            elif hat == 5:  # Наушники
+                px(3.5, 0.5, 14.5, 1.5, 0xFF2D313A)
+                px(2.0, 3.2, 3.6, 7.0, 0xFF3390EC)
+                px(14.4, 3.2, 16.0, 7.0, 0xFF3390EC)
+                px(2.5, 1.2, 3.4, 3.4, 0xFF474D59)
+                px(14.6, 1.2, 15.5, 3.4, 0xFF474D59)
+            elif hat == 6:  # Нимб
+                px(5.0, 0.2, 13.0, 1.2, 0xFFFFE082)
+                px(6.0, 0.0, 12.0, 0.8, 0xFFFFF8E1)
+                px(5.5, 1.0, 12.5, 1.6, 0xFFFFCA28)
+            elif hat == 7:  # Кошачьи ушки
+                px(3.5, 0.5, 6.2, 3.0, 0xFF2B2F3A)
+                px(4.2, 1.2, 5.6, 2.6, 0xFFFF8AB5)
+                px(11.8, 0.5, 14.5, 3.0, 0xFF2B2F3A)
+                px(12.4, 1.2, 13.8, 2.6, 0xFFFF8AB5)
+            elif hat == 8:  # Шарфик
+                px(4.2, 8.6, 13.8, 10.1, 0xFFE53935)
+                px(5.0, 8.9, 13.0, 9.5, 0xFFFFCDD2)
+                px(11.2, 9.8, 13.4, 12.2, 0xFFD32F2F)
+                px(11.6, 10.6, 13.0, 11.2, 0xFFFFCDD2)
+            elif hat == 9:  # Матрица
+                px(4.2, 4.4, 8.6, 6.2, 0xFF0A140F)
+                px(9.4, 4.4, 13.8, 6.2, 0xFF0A140F)
+                px(8.6, 4.8, 9.4, 5.4, 0xFF00E676)
+                px(5.0, 4.8, 7.6, 5.3, 0xFF00E676)
+                px(10.2, 4.8, 12.8, 5.3, 0xFF00E676)
+            elif hat == 10:  # Цилиндр
+                px(5.2, 0.0, 12.8, 2.6, 0xFF1A1D24)
+                px(5.2, 1.9, 12.8, 2.6, 0xFFE53935)
+                px(3.2, 2.4, 14.8, 3.3, 0xFF111318)
+            elif hat == 11:  # Бантик
+                px(6.0, 0.6, 8.4, 2.6, 0xFFFF4F8B)
+                px(9.6, 0.6, 12.0, 2.6, 0xFFFF4F8B)
+                px(8.2, 1.0, 9.8, 2.2, 0xFFFF80AB)
 
     def _render_frame(self, key):
         eyes, look, arms, legs, squash, blush, mouth = key
@@ -6717,17 +7002,23 @@ class PixelAiPlugin(BasePlugin):
                 board.drawRect(float(gx0 * cell), float(gy0 * cell), float(gx1 * cell), float(gy1 * cell), brush)
         return frame, fill
 
+    def _tint_palette(self, base_main, base_hi, base_sh):
+        """Применяет выбранный пользователем окрас (COLOR_THEMES) ко всем готовым маскотам."""
+        idx = clamp(as_int(self._cfg.get("color", 0), 0), 0, len(COLOR_THEMES) - 1)
+        if idx == 0:
+            return base_main, base_hi, base_sh
+        _, body, glow = COLOR_THEMES[idx]
+        return body, mix_color(body, glow, 0.45), mix_color(body, 0xFF0A0E18, 0.34)
+
     def _render_codex_frame(self, key):
         """Маскот Codex (ChatGPT): пушистая синяя голова-облако с тёмным экраном `>_`,
         синее тело с белым `>_` на груди, ручки и ножки."""
         eyes, look, arms, legs, squash, blush, mouth = key
         bmp, px = self._grid_painter()
 
-        blue = 0xFF2F6DF6
-        hi = 0xFF5C94FF
-        sh = 0xFF1E4CC4
+        blue, hi, sh = self._tint_palette(0xFF2F6DF6, 0xFF5C94FF, 0xFF1E4CC4)
         scr = 0xFF0A1022
-        cyan = 0xFF5CE6FF
+        cyan = self._palette()[2] if as_int(self._cfg.get("color", 0), 0) > 0 else 0xFF5CE6FF
         green = 0xFF00E676
         pink = 0xFFFF5C8A
         white = 0xFFFFFFFF
@@ -6857,10 +7148,14 @@ class PixelAiPlugin(BasePlugin):
         eyes, look, arms, legs, squash, blush, mouth = key
         bmp, px = self._grid_painter()
 
-        c_red = 0xFFEA4335      # верхний луч
-        c_yel = 0xFFFBBC05      # левый луч
-        c_grn = 0xFF34A853      # нижний луч
-        c_blu = 0xFF4285F4      # правый луч и центр
+        if as_int(self._cfg.get("color", 0), 0) > 0:
+            c_blu, c_yel, c_grn = self._tint_palette(0xFF4285F4, 0xFFFBBC05, 0xFF34A853)
+            c_red = mix_color(c_blu, 0xFFFFFFFF, 0.25)
+        else:
+            c_red = 0xFFEA4335      # верхний луч
+            c_yel = 0xFFFBBC05      # левый луч
+            c_grn = 0xFF34A853      # нижний луч
+            c_blu = 0xFF4285F4      # правый луч и центр
         c_eye = 0xFF0E1320
         c_white = 0xFFFFFFFF
         c_code = 0xFF00E676
@@ -6933,18 +7228,16 @@ class PixelAiPlugin(BasePlugin):
             canvas.drawRect(max(0.0, x0) * ux, max(0.0, y0) * uy,
                             min(gw, x1) * ux, min(gh, y1) * uy, paint)
 
-        hair_d = 0xFF1E3A8A     # тёмно-синие волосы
-        hair_m = 0xFF2B5CD9     # основные синие волосы
-        hair_l = 0xFF5FA8FF     # светло-голубой блик
-        fin_d = 0xFF1A2B5E      # ушки-плавники и хвостик кита
+        hair_m, hair_l, hair_d = self._tint_palette(0xFF2B5CD9, 0xFF5FA8FF, 0xFF1E3A8A)
+        fin_d = mix_color(hair_d, 0xFF0A1022, 0.35)
         white = 0xFFFFFFFF      # кружевной ободок и фартук
         lace = 0xFFE6EEFF       # тень кружева
         skin = 0xFFFFE4D6       # кожа лица
         blush_c = 0xFFFF94B2    # нежный румянец
-        eye_d = 0xFF142868      # зрачок
-        eye_b = 0xFF3B82F6      # радужка
+        eye_d = mix_color(hair_d, 0xFF080C18, 0.45)
+        eye_b = hair_m
         dress = 0xFF1F2433      # чёрно-синее платье горничной
-        bow = 0xFF60A5FA        # голубые бантики
+        bow = hair_l            # бантики в тон окраса
         green = 0xFF00E676
 
         sit = legs in ("sit", "lay", "tuck")
@@ -7208,13 +7501,11 @@ class PixelAiPlugin(BasePlugin):
         return bmp
 
     def _render_claudecode_frame(self, key):
-        """Маскот Claude Code (оранжевый пиксельный крабик): собственная отрисовка PixelAi
-        с эмоциями, позами sit/walk/code/think и машущими клешнями."""
+        """Маскот Claude Code (пиксельный крабик): собственная отрисовка PixelAi
+        с эмоциями, окрасом и строгим правилом глаз (макс 1px в ширину подряд, макс 3px в высоту)."""
         eyes, look, arms, legs, squash, blush, mouth = key
         bmp, px = self._grid_painter()
-        body = 0xFFD97757
-        light = 0xFFE89272
-        dark = 0xFFB85C3E
+        body, light, dark = self._tint_palette(0xFFD97757, 0xFFE89272, 0xFFB85C3E)
         ink = 0xFF1A1A1A
         pink = 0xFFFF7A9C
         green = 0xFF00E676
@@ -7235,22 +7526,29 @@ class PixelAiPlugin(BasePlugin):
         ay = top + 2
         px(2, ay - (2 if lift_l else 0), 4, ay + 2 - (2 if lift_l else 0), body)
         px(14, ay - (2 if lift_r else 0), 16, ay + 2 - (2 if lift_r else 0), body)
-        # лицо
+        # лицо Claude: глаза СТРОГО макс 1px в ширину подряд (или через пробельный пиксель) и макс 3px в высоту!
         ox = clamp(look, -1, 1)
         ey = top + 2
         if eyes == "happy":
+            # Диагональные > < (в каждом ряду строго по 1px, высота 3px)
             px(6, ey, 7, ey + 1, ink); px(7, ey + 1, 8, ey + 2, ink); px(6, ey + 2, 7, ey + 3, ink)
             px(11, ey, 12, ey + 1, ink); px(10, ey + 1, 11, ey + 2, ink); px(11, ey + 2, 12, ey + 3, ink)
         elif eyes == "love":
-            px(6, ey, 8, ey + 2, pink); px(10, ey, 12, ey + 2, pink)
+            # Розовые 1×2 глаза (без сдвоенных 2px блоков) + румянец
+            px(6, ey, 7, ey + 2, pink); px(11, ey, 12, ey + 2, pink)
+            blush = True
         elif eyes in ("sleep", "sleepy", "blink"):
-            px(6, ey + 1, 8, ey + 2, ink); px(10, ey + 1, 12, ey + 2, ink)
+            # Аккуратные закрытые 1px точки через пиксель-пробел (никаких 2px подряд)
+            px(5, ey + 1, 6, ey + 2, ink); px(7, ey + 1, 8, ey + 2, ink)
+            px(10, ey + 1, 11, ey + 2, ink); px(12, ey + 1, 13, ey + 2, ink)
         elif eyes == "angry":
-            px(6, ey, 8, ey + 1, ink); px(7, ey + 1, 8, ey + 3, ink)
-            px(10, ey, 12, ey + 1, ink); px(10, ey + 1, 11, ey + 3, ink)
+            # Сердитые 1×2 глаза + скошенные 1×1 брови на ряд выше (без 2px подряд в ряду)
+            px(6, ey + 1, 7, ey + 3, ink); px(7, ey, 8, ey + 1, ink)
+            px(11, ey + 1, 12, ey + 3, ink); px(10, ey, 11, ey + 1, ink)
         elif eyes in ("panic", "dizzy", "surprised"):
-            px(6, ey, 8, ey + 2, ink); px(10, ey, 12, ey + 2, ink)
-            px(8, ey + 3, 10, ey + 4, ink)
+            # Вытянутые 1×3 удивлённые глаза (строго 1px ширина, 3px высота!)
+            px(6, ey, 7, ey + 3, ink); px(11, ey, 12, ey + 3, ink)
+            px(8, ey + 3, 9, ey + 4, dark)
         elif eyes == "think":
             px(7, ey - 1, 8, ey + 1, ink); px(11, ey - 1, 12, ey + 1, ink)
         else:
@@ -8515,7 +8813,10 @@ class PixelAiPlugin(BasePlugin):
             self._bubble_full = text if len(text) > BUBBLE_SHORT else ""
             shown = text if len(text) <= BUBBLE_SHORT else text[:BUBBLE_SHORT - 1] + "…"
             pal = self._ui_palette()
-            b_style = clamp(as_int(self._cfg.get("ui_pet_bubble", 0), 0), 0, 2)
+            b_style = clamp(as_int(self._cfg.get("ui_pet_bubble", 2), 2), 0, 2)
+            blur_on = bool(self._cfg.get("ui_blur_enabled", True))
+            blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
+            b_rad = max(4, pal["radius"])
             bg = GradientDrawable()
             if b_style == 1:
                 bg.setCornerRadius(float(AndroidUtilities.dp(4)))
@@ -8525,16 +8826,18 @@ class PixelAiPlugin(BasePlugin):
                     self._bubble.setTypeface(Typeface.MONOSPACE)
                 except Exception:
                     pass
-            elif b_style == 2:
-                bg.setCornerRadius(float(AndroidUtilities.dp(18)))
-                bg.setColor(as_java_color(0xCC141822 if pal["dark"] else 0xDDF4F6FA))
-                bg.setStroke(max(1, AndroidUtilities.dp(1)), pal["rim"])
+            elif b_style == 2 and blur_on and blur_pct > 0:
+                bg.setCornerRadius(float(AndroidUtilities.dp(b_rad)))
+                ba = clamp(int(255 - 115 * blur_pct / 100.0), 130, 248)
+                base_rgb = 0x161820 if pal["dark"] else 0xF4F6FA
+                bg.setColor(as_java_color((ba << 24) | base_rgb))
+                bg.setStroke(max(1, AndroidUtilities.dp(1)), as_java_color(0x2EFFFFFF if pal["dark"] else 0x1C000000))
                 try:
                     self._bubble.setTypeface(Typeface.DEFAULT)
                 except Exception:
                     pass
             else:
-                bg.setCornerRadius(float(AndroidUtilities.dp(18)))
+                bg.setCornerRadius(float(AndroidUtilities.dp(b_rad)))
                 bg.setColor(pal["pill"])
                 bg.setStroke(max(1, AndroidUtilities.dp(0.8)), pal["rim"])
                 try:
@@ -9173,14 +9476,27 @@ class PixelAiPlugin(BasePlugin):
                 self._notify("Сначала открой этот аксессуар в «Магазине аксессуаров» за монетки!")
                 self._show_pet_shop()
                 return
-        self._on_cfg_change("pet_hat", hat_id)
+        cur = [x for x in self._equipped_accessories() if not x.startswith("hat:")]
+        if hat_id > 0:
+            cur = [("hat:%d" % hat_id)] + cur
+        self._save_equipped_accessories(cur[:3])
 
     def _shop_buy_hat(self, hat_id, price, name):
         data = self._wallet_load()
         owned = set(data.get("hats") or [])
+        key = "hat:%d" % hat_id
         if hat_id in owned:
-            self._on_cfg_change("pet_hat", hat_id)
-            self._notify("Надето: %s ✓" % name)
+            cur = list(self._equipped_accessories())
+            if key in cur:
+                cur.remove(key)
+                self._save_equipped_accessories(cur)
+                self._notify("Снято: %s (%d/3)" % (name, len(cur)))
+            else:
+                if len(cur) >= 3:
+                    cur = cur[1:]
+                cur.insert(0, key)
+                self._save_equipped_accessories(cur)
+                self._notify("Надето: %s (%d/3) ✓" % (name, len(cur)))
             self._show_pet_shop()
             return
         bal = max(0, as_int(data.get("coins", 0), 0))
@@ -9191,11 +9507,15 @@ class PixelAiPlugin(BasePlugin):
         owned.add(hat_id)
         data["hats"] = sorted(owned)
         self._wallet_save(data)
-        self._on_cfg_change("pet_hat", hat_id)
+        cur = list(self._equipped_accessories())
+        if len(cur) >= 3:
+            cur = cur[1:]
+        cur.insert(0, key)
+        self._save_equipped_accessories(cur)
         self._ach_bump("fashion", 1)
         self._apply_emotion("joy", speak=False)
         self._spawn_particle(self._pet_fx_kind())
-        self._notify("Куплено и надето: %s ✓" % name)
+        self._notify("Куплено и надето: %s (%d/3) ✓" % (name, len(cur)))
         self._show_pet_shop()
 
     def _shop_buy_particle(self, kind, price, name):
@@ -9226,12 +9546,15 @@ class PixelAiPlugin(BasePlugin):
         bal = max(0, as_int(data.get("coins", 0), 0))
         owned_h = set(data.get("hats") or [])
         owned_p = set(data.get("particles") or ["spark"])
-        cur_hat = clamp(as_int(self._cfg.get("pet_hat", 0), 0), 0, len(PET_HAT_ITEMS) - 1)
+        equipped = set(self._equipped_accessories())
         cur_fx = self._pet_fx_kind()
-        rows = []
+        rows = [
+            ("🖌 Аксессуары (%d/3) и создать свой\nНадеть до 3 сразу или нарисовать свой 18×13" % len(equipped),
+             lambda: (self._close_panel(immediate=True), self._show_accessories_manager())),
+        ]
         for hid, title, price, desc in SHOP_HATS:
             if hid in owned_h:
-                st = "✅ Надето" if cur_hat == hid else "Надеть"
+                st = "✓ Надето" if ("hat:%d" % hid) in equipped else "Надеть"
                 rows.append(("%s — %s\n%s" % (title, st, desc),
                              lambda h=hid, pr=price, nm=title: self._shop_buy_hat(h, pr, nm)))
             else:
@@ -9239,15 +9562,15 @@ class PixelAiPlugin(BasePlugin):
                              lambda h=hid, pr=price, nm=title: self._shop_buy_hat(h, pr, nm)))
         for kind, title, price in SHOP_PARTICLES:
             if kind in owned_p or price == 0:
-                st = "✅ Активно" if cur_fx == kind else "Включить"
+                st = "✓ Активно" if cur_fx == kind else "Включить"
                 rows.append(("%s — %s" % (title, st),
                              lambda k=kind, pr=price, nm=title: self._shop_buy_particle(k, pr, nm)))
             else:
                 rows.append(("%s — 🪙 %d" % (title, price),
                              lambda k=kind, pr=price, nm=title: self._shop_buy_particle(k, pr, nm)))
         rows.append(("🎮 Заработать монетки в мини-играх", self._show_minigames_menu))
-        self._show_list_panel("🪙 Магазин (баланс: %d)" % bal, rows,
-                              "Зарабатывай монетки в мини-играх, Pomodoro и за достижения!")
+        self._show_list_panel("Магазин аксессуаров (монет: %d)" % bal, rows,
+                              "Можно носить до 3 аксессуаров сразу. Монетки даются в мини-играх, Pomodoro и за ачивки.")
 
     # --- достижения и режим дня ---
 
@@ -10390,11 +10713,8 @@ class PixelAiPlugin(BasePlugin):
         self._on_ui(lambda: self._start_game_ui(0, manual=bool(manual)))
 
     def _start_game_ui(self, attempt=0, manual=True):
-        # проверяем и живой конфиг, и сохранённую настройку — если тумблер
-        # «Мини-игра с монетками» выключен, игра не запускается ни откуда
-        if not self._cfg.get("game", True) or not bool(self.get_setting("game", True)):
-            if manual:
-                self._notify("Мини-игра выключена в настройках")
+        # Авто-запуск монеток требует включённый тумблер «Игра с монетками», а ручной запуск и магазин работают всегда
+        if not manual and (not self._cfg.get("game", True) or not bool(self.get_setting("game", True))):
             return
         # Авто-запуск монеток запрещён поверх открытых панелей/чата и вне чатов (например, в настройках)
         if not manual and (self._has_open_overlay() or not self._chat_dialog):
@@ -11071,12 +11391,20 @@ class PixelAiPlugin(BasePlugin):
         theme = clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, 3)
         rad_idx = clamp(as_int(self._cfg.get("ui_radius", 1), 1), 0, 2)
         font_idx = clamp(as_int(self._cfg.get("ui_font", 1), 1), 0, 2)
-        bg_style = clamp(as_int(self._cfg.get("ui_bg_style", 0), 0), 0, 3)
-        b_style = clamp(as_int(self._cfg.get("ui_bubble_style", 0), 0), 0, 2)
-        radius = (12, 18, 24)[rad_idx]
+        bg_style = clamp(as_int(self._cfg.get("ui_bg_style", 1), 1), 0, 3)
+        b_style = clamp(as_int(self._cfg.get("ui_bubble_style", 2), 2), 0, 2)
+        blur_on = bool(self._cfg.get("ui_blur_enabled", True))
+        blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
+        rad_pct = clamp(self._nget("ui_radius_pct"), 0, 100)
+        radius = int(round(28.0 * rad_pct / 100.0))
         font_delta = (-1.5, 0.0, 2.0)[font_idx]
         custom_acc = bool(str(self.get_setting("ui_accent_hex", "") or "").strip()) or as_int(self._cfg.get("ui_accent", 0), 0) != 0
         acc_int = self._ui_accent_rgb()
+        def _apply_blur(argb, strength=1.0):
+            if not blur_on or blur_pct <= 0:
+                return (argb & 0xFFFFFF) | 0xFF000000
+            a = clamp(int(255 - 105 * (blur_pct / 100.0) * strength), 135, 252)
+            return (argb & 0xFFFFFF) | (a << 24)
 
         if theme == 0:
             # Настоящая нативная тема Telegram/exteraGram 2026 (OLED, Dark, Night Blue, Day, Monet, .attheme)
@@ -11122,9 +11450,10 @@ class PixelAiPlugin(BasePlugin):
                 "radius": radius, "fd": font_delta, "bg_style": bg_style, "b_style": b_style,
                 "scrim": as_java_color(0x5A000000 if is_light else 0x7A000000),
                 "canvas": as_java_color(canvas_int),
-                "sheet": as_java_color(sheet_int),
-                "card": as_java_color(card_int),
-                "pill": as_java_color(pill_int),
+                "sheet": as_java_color(_apply_blur(sheet_int, 0.55) if (blur_on and blur_pct > 0) else sheet_int),
+                "card": as_java_color(_apply_blur(card_int, 0.45) if (blur_on and blur_pct > 0) else card_int),
+                "pill": as_java_color(_apply_blur(pill_int, 0.65) if (blur_on and blur_pct > 0) else pill_int),
+                "blur_on": blur_on, "blur_pct": blur_pct, "rad_pct": rad_pct,
                 "input_bg": as_java_color(input_int),
                 "surface_alt": as_java_color(surf_alt),
                 "header": as_java_color(header_int),
@@ -12237,7 +12566,7 @@ class PixelAiPlugin(BasePlugin):
     def _web_get(self, url, timeout=None, headers=None):
         timeout = timeout or AI_WEB_TIMEOUT
         base = {
-            "User-Agent": "Mozilla/5.0 (Android 14; Mobile) PixelAi/4.2",
+            "User-Agent": "Mozilla/5.0 (Android 14; Mobile) PixelAi/0.1",
             "Accept-Language": "ru,en;q=0.9",
         }
         base.update(headers or {})
@@ -12716,6 +13045,237 @@ class PixelAiPlugin(BasePlugin):
             return "deepseek" if host.endswith("deepseek.com") else "custom"
         return "openrouter" if self._provider() == 1 else "openai"
 
+    # -------------------- AI Skills (.md / .txt / .yaml / .json) --------------------
+
+    _SKILL_EXTS = (".md", ".txt", ".prompt", ".yaml", ".yml", ".json")
+
+    def _skills_load(self):
+        cached = getattr(self, "_skills_cache", None)
+        if isinstance(cached, list):
+            return cached
+        out = []
+        try:
+            raw = str(self.get_setting("px_ai_skills_json", "") or "").strip()
+            arr = json.loads(raw) if raw else []
+            if isinstance(arr, list):
+                for item in arr[:30]:
+                    if isinstance(item, dict) and str(item.get("content") or "").strip():
+                        out.append({
+                            "id": str(item.get("id") or ("sk_%d" % len(out))),
+                            "name": str(item.get("name") or "Скилл")[:48],
+                            "content": str(item.get("content") or "")[:6000],
+                            "enabled": bool(item.get("enabled", True)),
+                            "source": str(item.get("source") or "вручную")[:64],
+                        })
+        except Exception:
+            out = []
+        self._skills_cache = out
+        return out
+
+    def _skills_save(self, items):
+        cleaned = []
+        for idx, it in enumerate(list(items or [])[:30]):
+            if isinstance(it, dict) and str(it.get("content") or "").strip():
+                cleaned.append({
+                    "id": str(it.get("id") or ("sk_%d_%d" % (int(time.time()), idx))),
+                    "name": str(it.get("name") or "Скилл")[:48],
+                    "content": str(it.get("content") or "")[:6000],
+                    "enabled": bool(it.get("enabled", True)),
+                    "source": str(it.get("source") or "вручную")[:64],
+                })
+        self._skills_cache = cleaned
+        try:
+            self.set_setting("px_ai_skills_json", json.dumps(cleaned, ensure_ascii=False))
+        except Exception as e:
+            log("[%s] skills save error: %s" % (__id__, e))
+
+    def _skills_brief(self):
+        items = self._skills_load()
+        on = sum(1 for s in items if s.get("enabled", True))
+        return ("Вкл: %d из %d" % (on, len(items))) if items else "Загрузить .md, .txt, .yaml…"
+
+    def _skills_prompt_block(self):
+        """Собирает активные скиллы пользователя в системный промпт (лимит 4000 симв.)."""
+        active = [s for s in self._skills_load() if s.get("enabled", True) and s.get("content")]
+        if not active:
+            return ""
+        parts = ["\n\n[АКТИВНЫЕ СКИЛЛЫ ПОЛЬЗОВАТЕЛЯ]"]
+        used = 0
+        for s in active:
+            body = str(s["content"]).strip()
+            # Убираем YAML frontmatter --- ... --- если это SKILL.md
+            if body.startswith("---"):
+                end = body.find("---", 3)
+                if 3 < end < 800:
+                    body = body[end + 3:].strip()
+            room = 4000 - used
+            if room < 120:
+                break
+            chunk = body[:room]
+            parts.append("## %s\n%s" % (s["name"], chunk))
+            used += len(chunk) + len(s["name"]) + 6
+        return "\n".join(parts)
+
+    def _skills_scan_files(self, limit=40):
+        """Ищет файлы скиллов (.md, .txt, .prompt, .yaml, .json) в Загрузках, Документах и песочнице."""
+        roots = []
+        try:
+            ext = str(Environment.getExternalStorageDirectory().getAbsolutePath())
+            for rel in ("Download/PixelAI", "Download/skills", "Download", "Documents/PixelAI", "Documents"):
+                p = os.path.join(ext, rel)
+                if os.path.isdir(p):
+                    roots.append(p)
+        except Exception:
+            pass
+        for fn in (self._code_dir, lambda: os.path.join(str(get_plugins_dir() or ""), "pixelai_data", "skills")):
+            try:
+                p = fn()
+                if p and os.path.isdir(p):
+                    roots.append(p)
+            except Exception:
+                pass
+        found, seen = [], set()
+        for folder in roots:
+            try:
+                for entry in os.listdir(folder):
+                    low = entry.lower()
+                    if not low.endswith(self._SKILL_EXTS):
+                        continue
+                    if low.startswith("pixelai_debug_"):
+                        continue
+                    full = os.path.join(folder, entry)
+                    if full in seen or not os.path.isfile(full):
+                        continue
+                    sz = os.path.getsize(full)
+                    if sz <= 0 or sz > 128 * 1024:
+                        continue
+                    seen.add(full)
+                    found.append((os.path.getmtime(full), full, entry, sz))
+            except Exception:
+                pass
+        found.sort(key=lambda x: x[0], reverse=True)
+        return found[:limit]
+
+    def _skills_import_file(self, path):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read(6000).strip()
+            if not content:
+                return False, "файл пустой"
+            base = os.path.basename(path)
+            name = os.path.splitext(base)[0][:48] or base[:48]
+            items = list(self._skills_load())
+            for it in items:
+                if it.get("name") == name:
+                    it["content"] = content
+                    it["enabled"] = True
+                    it["source"] = base
+                    self._skills_save(items)
+                    return True, "Скилл «%s» обновлён ✓" % name
+            items.append({
+                "id": "sk_%d_%d" % (int(time.time()), len(items)),
+                "name": name,
+                "content": content,
+                "enabled": True,
+                "source": base,
+            })
+            self._skills_save(items)
+            return True, "Скилл «%s» загружен и включён ✓" % name
+        except Exception as e:
+            return False, "ошибка чтения: %s" % str(e)[:80]
+
+    def _show_skills_file_picker(self):
+        files = self._skills_scan_files(35)
+        rows = [
+            ("📝 Указать путь к файлу вручную", lambda: (self._close_panel(immediate=True), self._prompt_skill_path())),
+        ]
+        for _mt, full, fn, sz in files:
+            kb = max(1, int(round(sz / 1024.0)))
+            rows.append(("📂 %s\n%d КБ · %s" % (fn[:38], kb, os.path.basename(os.path.dirname(full))),
+                         lambda p=full: (self._notify(self._skills_import_file(p)[1]),
+                                         self._close_panel(immediate=True), self._show_skills_manager())))
+        if not files:
+            rows.append(("❔ Как добавить файл", lambda: self._notify(
+                "Сохрани любой .md или .txt файл в папку Загрузки (Download) и открой этот экран снова")))
+        self._show_list_panel("Загрузить скилл (.md / .txt)", rows,
+                              "Найдено файлов: %d (Download, Documents, песочница)" % len(files))
+
+    def _prompt_skill_path(self):
+        def load_path():
+            p = str(self.get_setting("px_skill_path_tmp", "") or "").strip()
+            self.set_setting("px_skill_path_tmp", "")
+            if not p:
+                return
+            ok, msg = self._skills_import_file(p)
+            self._notify(msg)
+            self._show_skills_manager()
+        self._show_input("Путь к файлу скилла", [
+            {"key": "px_skill_path_tmp", "hint": "Полный путь к .md, .txt, .yaml или .json файлу",
+             "placeholder": "/storage/emulated/0/Download/SKILL.md", "value": ""},
+        ], load_path)
+
+    def _prompt_new_skill(self):
+        def save_manual():
+            name = str(self.get_setting("px_sk_name_tmp", "") or "").strip()[:48] or "Мой скилл"
+            body = str(self.get_setting("px_sk_body_tmp", "") or "").strip()[:6000]
+            self.set_setting("px_sk_name_tmp", "")
+            self.set_setting("px_sk_body_tmp", "")
+            if not body:
+                self._notify("Текст скилла пустой")
+                return
+            items = list(self._skills_load())
+            items.append({"id": "sk_%d_%d" % (int(time.time()), len(items)),
+                          "name": name, "content": body, "enabled": True, "source": "вручную"})
+            self._skills_save(items)
+            self._notify("Скилл «%s» добавлен ✓" % name)
+            self._show_skills_manager()
+        self._show_input("Создать скилл AI", [
+            {"key": "px_sk_name_tmp", "hint": "Название скилла", "placeholder": "Например: Python-ревьюер", "value": ""},
+            {"key": "px_sk_body_tmp", "hint": "Инструкции (Markdown или обычный текст)",
+             "placeholder": "Отвечай кратко, проверяй типы и безопасность…", "multiline": True, "value": ""},
+        ], save_manual)
+
+    def _show_skill_detail(self, sid):
+        items = self._skills_load()
+        target = next((s for s in items if s.get("id") == sid), None)
+        if not target:
+            self._show_skills_manager()
+            return
+        on = bool(target.get("enabled", True))
+        def toggle():
+            target["enabled"] = not on
+            self._skills_save(items)
+            self._notify("Скилл «%s»: %s" % (target["name"], "включён ✓" if target["enabled"] else "выключен"))
+            self._close_panel(immediate=True)
+            self._show_skills_manager()
+        def delete():
+            self._skills_save([s for s in items if s.get("id") != sid])
+            self._notify("Скилл «%s» удалён" % target["name"])
+            self._close_panel(immediate=True)
+            self._show_skills_manager()
+        self._show_panel("Скилл · %s" % target["name"],
+                         "Источник: %s • Статус: %s\n\n%s" % (
+                             target.get("source", "файл"), "включён" if on else "выключен", target["content"][:2400]),
+                         [("Выключить скилл" if on else "Включить скилл", toggle),
+                          ("Удалить скилл", delete),
+                          ("Назад к скиллам", lambda: (self._close_panel(immediate=True), self._show_skills_manager()))])
+
+    def _show_skills_manager(self):
+        items = self._skills_load()
+        rows = [
+            ("📂 Загрузить файл (.md, .txt, .yaml, .json)\nВыбрать файл из Загрузок или Документов",
+             lambda: (self._close_panel(immediate=True), self._show_skills_file_picker())),
+            ("✚ Создать скилл вручную\nВписать свои правила и промпт",
+             lambda: (self._close_panel(immediate=True), self._prompt_new_skill())),
+        ]
+        for s in items:
+            on = bool(s.get("enabled", True))
+            rows.append((("✓ " if on else "⏸ ") + "%s\n%s · %d симв." % (
+                s["name"], "включён" if on else "выключен", len(s["content"])),
+                lambda sid=s["id"]: (self._close_panel(immediate=True), self._show_skill_detail(sid))))
+        self._show_list_panel("Скиллы AI (%d)" % len(items), rows,
+                              "Включённые .md/.txt скиллы автоматически подключаются к системному промпту AI в чате.")
+
     def _base_persona(self, chat=False):
         mode = clamp(as_int(self._cfg.get("ai_mode", AI_MODE_AUTO), AI_MODE_AUTO), 0, len(AI_MODE_ITEMS) - 1)
         if mode == AI_MODE_AUTO:
@@ -12731,7 +13291,8 @@ class PixelAiPlugin(BasePlugin):
         else:
             base = AI_PRESETS.get(mode, PERSONA_PET)
         rule = RULE_CHAT if chat else RULE_BUBBLE
-        return (base + "\n" + rule + "\n" + RULE_COMMON).replace("{pet}", self._pet_name())
+        skills = self._skills_prompt_block() if chat else ""
+        return (base + "\n" + rule + "\n" + RULE_COMMON + skills).replace("{pet}", self._pet_name())
 
     def _persona(self):
         return self._base_persona(False)
@@ -15343,12 +15904,14 @@ class PixelAiPlugin(BasePlugin):
         for s_lbl, s_fn in starters:
             btn = TextView(ctx)
             btn.setText(s_lbl)
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5 + pal["fd"])
+            self._typo(btn, "button", pal["fd"])
             btn.setTextColor(pal["text"])
             btn.setGravity(Gravity.CENTER)
-            btn.setBackground(self._round_bg(pal["bubble_in"], 12, pal["rim"] if pal.get("glass") else None))
-            btn.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(10),
-                           AndroidUtilities.dp(16), AndroidUtilities.dp(10))
+            s_fill = as_java_color(0x16FFFFFF if pal["dark"] else 0x0C000000)
+            s_rim = as_java_color(0x38FFFFFF if pal["dark"] else 0x24000000)
+            btn.setBackground(self._round_bg(s_fill, max(16, min(24, pal["radius"])), s_rim))
+            btn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(10),
+                           AndroidUtilities.dp(18), AndroidUtilities.dp(10))
             btn.setClickable(True)
             btn.setOnClickListener(self._keep_listener(
                 ClickProxy(lambda v, f=s_fn, t=s_lbl: (self._anim_tap_bounce(v), self._try(t, f))), "render"))
@@ -16182,16 +16745,20 @@ class PixelAiPlugin(BasePlugin):
             ("🤖 Каталог моделей", lambda: (self._close_panel(), self._show_models_browser())),
             ("🛡 Права чата: %s" % AI_PERM_LEVEL_SHORT[self._chat_perm_level()],
              lambda: (self._close_panel(), self._show_chat_perm_picker())),
+            ("📂 Скиллы AI: %s" % self._skills_brief(),
+             lambda: (self._close_panel(), self._show_skills_manager())),
             ("🔔 Напоминания: %d" % counts[0], lambda: (self._close_panel(), self._show_reminders_panel())),
             ("📝 Черновики: %d" % counts[1], lambda: (self._close_panel(), self._show_drafts_panel())),
             ("🧠 Среда: заметок %d" % counts[2], lambda: (self._close_panel(), self._show_env_panel())),
             ("🎨 Редактор спрайтов", lambda: (self._close_panel(), self._show_sprite_emotions())),
+            ("🖌 Аксессуары (%d/3) и свои" % len(self._equipped_accessories()),
+             lambda: (self._close_panel(), self._show_accessories_manager())),
             ("🖌 Стиль UI: %s" % UI_THEME_ITEMS[clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, 3)].split(" ")[0],
              lambda: (self._close_panel(), self._show_ui_theme_picker())),
             ("📰 Дайджест каналов", lambda: (self._close_panel(), self._show_digest_quick())),
             ("🖼 Притащи картинку!", lambda: (self._close_panel(), self._pet_bring_picture(manual=True))),
             ("🪑 Посадить / поднять питомца", lambda: (self._close_panel(), self._do_action({"do": "sit"}))),
-            ("🪙 Магазин (монет: %d)" % self._coins_balance(), lambda: (self._close_panel(), self._show_pet_shop())),
+            ("🛍 Магазин аксессуаров (%d)" % self._coins_balance(), lambda: (self._close_panel(), self._show_pet_shop())),
             ("🎮 Мини-игры", lambda: (self._close_panel(), self._show_minigames_menu())),
             ("⏱ Помодоро: %s" % self._pomo_status_short(), lambda: (self._close_panel(), self._show_pomodoro_menu())),
             ("💬 Свои оффлайн-фразы", lambda: (self._close_panel(), self._show_custom_triggers())),
@@ -16495,9 +17062,11 @@ class PixelAiPlugin(BasePlugin):
             clp.rightMargin = AndroidUtilities.dp(6)
             chips.addView(chip, clp)
         chips_scroll.addView(chips, FrameLayout.LayoutParams(-2, -2))
+        chips_bottom = clamp(as_int(self._cfg.get("ui_chips_pos", 0), 0), 0, 1) == 1
         cs_lp = LinearLayout.LayoutParams(-1, -2)
-        cs_lp.bottomMargin = AndroidUtilities.dp(6)
-        composer_wrap.addView(chips_scroll, cs_lp)
+        if not chips_bottom:
+            cs_lp.bottomMargin = AndroidUtilities.dp(6)
+            composer_wrap.addView(chips_scroll, cs_lp)
 
         # Нижний ряд Telegram 2026: [ Парящая капсула: Сообщение  📎 ] + ( ➤ )
         input_row = LinearLayout(activity)
@@ -16508,7 +17077,7 @@ class PixelAiPlugin(BasePlugin):
         pill_box.setOrientation(LinearLayout.HORIZONTAL)
         pill_box.setGravity(Gravity.CENTER_VERTICAL)
         pill_box.setMinimumHeight(AndroidUtilities.dp(46))
-        pill_box.setBackground(self._round_bg(pal["pill"], 23, pal["rim"]))
+        pill_box.setBackground(self._round_bg(pal["pill"], max(10, min(23, pal["radius"] + 4)), pal["rim"]))
         pill_box.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2),
                             AndroidUtilities.dp(4), AndroidUtilities.dp(2))
         try:
@@ -16549,6 +17118,9 @@ class PixelAiPlugin(BasePlugin):
         input_row.addView(send, slp)
 
         composer_wrap.addView(input_row, LinearLayout.LayoutParams(-1, -2))
+        if chips_bottom:
+            cs_lp.topMargin = AndroidUtilities.dp(6)
+            composer_wrap.addView(chips_scroll, cs_lp)
         body.addView(composer_wrap, LinearLayout.LayoutParams(-1, -2))
 
         self._attach_chat(root, card, full, {

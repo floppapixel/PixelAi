@@ -1360,7 +1360,83 @@ def test_runtime():
         p_fx.set_setting("gallery_app_pkg", "com.google.android.apps.photos")
         p_fx.set_setting("gallery_app_label", "Google Фото")
         assert p_fx._gallery_pref_label() == "Google Фото"
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, square icon, Photo Picker+Google Photos, 3 accessories+custom, AI Skills & unified perms verified")
+        # 33n. Low-End Device Mode (maximum optimization)
+        assert "low_end_mode" in ns["BOOL_SETTABLE"]
+        p_lo = make_instance(ns, tmpdir)
+        p_lo._pet = FakePetView()
+        p_lo._pet.setScaleX = lambda v: None
+        p_lo._pet.setScaleY = lambda v: None
+        p_lo._decor = FakeDecor()
+        p_lo._running = True
+        p_lo._paused = False
+        p_lo._incognito_hidden = False
+        p_lo._cfg["shake"] = True
+        p_lo._cfg["ui_theme"] = 2
+        p_lo._cfg["ui_bg_style"] = 1
+        p_lo._cfg["ui_blur_enabled"] = True
+        p_lo._cfg["ui_blur_pct"] = 75
+        p_lo._cfg["ui_alpha_pct"] = 30
+        assert p_lo._is_low_end() is False
+        assert p_lo._sensor_wanted() is True
+        p_lo._state = "walk"
+        assert p_lo._next_delay() == 16
+        # Turn ON low-end mode
+        sensor_stopped = []
+        blur_calls = []
+        removed_views = []
+        p_lo._stop_sensor = lambda: sensor_stopped.append(1)
+        p_lo._sync_backdrop_blur = lambda w=None: blur_calls.append(w)
+        p_lo._remove_view = lambda v: removed_views.append(v)
+        p_lo._particles = [object(), object()]
+        p_lo._frames = {("k", i): object() for i in range(30)}
+        p_lo._surfaces = [(0, 100, 500)]
+        p_lo._cfg["low_end_mode"] = True
+        p_lo._apply_low_end_now(True)
+        assert p_lo._is_low_end() is True
+        assert len(sensor_stopped) == 1 and blur_calls[-1] is False
+        assert len(removed_views) == 2 and len(p_lo._particles) == 0
+        assert len(p_lo._frames) == 12 and p_lo._surfaces == []
+        assert p_lo._sensor_wanted() is False
+        # Throttled tick intervals (~18 FPS active, 650ms idle outside chat, 900ms overlay)
+        p_lo._state = "walk"
+        assert p_lo._next_delay() == 55
+        p_lo._state = "idle"
+        p_lo._chat_dialog = 0
+        assert p_lo._next_delay() == 650
+        p_lo._panel = object()
+        assert p_lo._next_delay() == 900
+        p_lo._panel = None
+        # Palette forces opaque flat surfaces, zero blur, zero alpha, zero glass
+        pal_lo = p_lo._ui_palette()
+        assert pal_lo["low_end"] is True and pal_lo["blur_on"] is False
+        assert pal_lo["blur_pct"] == 0 and pal_lo["alpha_pct"] == 0
+        assert pal_lo["bg_style"] == 0 and pal_lo["glass"] is False
+        # Sprite cache cap enforced at 12
+        p_lo._render_frame = lambda k: object()
+        for i in range(25):
+            p_lo._get_frame(("new", i))
+        assert len(p_lo._frames) == 12
+        # Particles no-op in low-end mode
+        p_lo._spawn_particle("heart")
+        assert len(p_lo._particles) == 0
+        # _anim_sheet_out removes immediately without animation
+        done_flag = []
+        r_obj = object()
+        p_lo._anim_sheet_out(r_obj, on_done=lambda: done_flag.append(1))
+        assert r_obj in removed_views and done_flag == [1]
+        # _refresh_surfaces clears and skips JNI scan
+        p_lo._surfaces = [(0, 10, 20)]
+        p_lo._refresh_surfaces(100.0, force=True)
+        assert p_lo._surfaces == []
+        # Turning OFF restores sensor & full quality
+        sensor_started = []
+        p_lo._start_sensor = lambda: sensor_started.append(1)
+        p_lo._cfg["low_end_mode"] = False
+        p_lo._apply_low_end_now(False)
+        assert len(sensor_started) == 1 and p_lo._is_low_end() is False
+        p_lo._state = "walk"
+        assert p_lo._next_delay() == 16
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, Low-End Device Mode, Photo Picker+Google Photos, 3 accessories+custom, AI Skills & unified perms verified")
 
 
 if __name__ == "__main__":

@@ -736,6 +736,7 @@ BOOL_SETTABLE = {
     "ai_allow_location": "доступ агента к локации (город)",
     "digest_enabled": "авто-дайджест каналов раз в день",
     "agent_paused": "пауза агента (напоминания и дайджест)",
+    "low_end_mode": "режим для слабых устройств",
 }
 # Настройки песочницы, приватности и лимитов: AI не может менять их, если ai_allow_sandbox_cfg выключен
 SANDBOX_CFG_KEYS = frozenset({
@@ -2158,7 +2159,8 @@ class PixelAiPlugin(BasePlugin):
             want_overlay = self._has_open_overlay() and not getattr(self, "_unloaded", False)
         act = self._current_activity()
         prev_views = list(getattr(self, "_blurred_views", []) or [])
-        blur_on = bool(self._cfg.get("ui_blur_enabled", True))
+        low_end = self._is_low_end()
+        blur_on = False if low_end else bool(self._cfg.get("ui_blur_enabled", True))
         blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
         # Снимаем блюр, если нет открытых оверлеев, блюр выключен, или SDK < 31
         if (not want_overlay) or (not blur_on) or blur_pct <= 0 or act is None:
@@ -2464,6 +2466,9 @@ class PixelAiPlugin(BasePlugin):
             self._row("Галерея для фото AI",
                       self._gallery_pref_label(),
                       "msg_photos", fn=self._show_gallery_app_picker),
+            self._toggle("low_end_mode", "Для слабых устройств",
+                         "Макс. оптимизация: 18 FPS, без Blur/частиц",
+                         "msg_stats", False),
             self._toggle("chat_button", "Кнопка чата внизу",
                          "Зажми в чате, чтобы перетащить", "msg_plus"),
             self._row("Позиция кнопки чата",
@@ -2540,6 +2545,8 @@ class PixelAiPlugin(BasePlugin):
                      on_change=lambda v: self._on_cfg_change("ui_pet_bubble", clamp(as_int(v, 2), 0, len(UI_PET_BUBBLE_ITEMS) - 1))),
             self._toggle("ui_blur_enabled", "Настоящий Blur (GPU)",
                          "Размытие фона за окнами (Android 12+)", "msg_photo_settings", True),
+            self._toggle("low_end_mode", "Для слабых устройств",
+                         "Отключает Blur, анимации, частицы, 18 FPS", "msg_stats", False),
             self._num_item("ui_blur_pct", "msg_photo_settings"),
             self._num_item("ui_alpha_pct", "msg_photo_settings"),
             Selector(key="ui_radius", text="Скругление (пресет)",
@@ -3549,8 +3556,9 @@ class PixelAiPlugin(BasePlugin):
             "perm_files_read": 2, "perm_files_write": 1, "perm_send": 1, "perm_web": 2,
             "perm_set_pet": 1, "perm_set_sandbox": 0, "perm_agent": 2,
             "perm_location": 1, "perm_digest": 1, "perm_anim": 2,
-            "ui_theme": 0, "ui_accent": 0, "ui_bg_style": 0,
-            "ui_bubble_style": 0, "ui_pet_bubble": 0, "ui_radius": 1, "ui_font": 1,
+            "ui_theme": 0, "ui_accent": 0, "ui_bg_style": 1,
+            "ui_bubble_style": 2, "ui_pet_bubble": 2, "ui_radius": 1, "ui_font": 1,
+            "ui_blur_enabled": True, "low_end_mode": False,
             "chip_perm": True, "chip_think": True, "chip_web": True, "chip_files": True, "chip_chat": True, "chip_style": True,
         }
         cfg = {}
@@ -3628,7 +3636,9 @@ class PixelAiPlugin(BasePlugin):
         if key == "treats" and not value:
             run_on_ui_thread(self._clear_treats)
         if key == "shake":
-            run_on_ui_thread(self._start_sensor if value else self._stop_sensor)
+            run_on_ui_thread(self._start_sensor if (value and not self._is_low_end()) else self._stop_sensor)
+        if key == "low_end_mode":
+            run_on_ui_thread(lambda on=bool(value): self._apply_low_end_now(on))
         if key == "gravity" and not value:
             self._platform = None
             self._slide_v = 0.0
@@ -5480,7 +5490,54 @@ class PixelAiPlugin(BasePlugin):
         self._schedule(16)
         self._start_sensor()
 
+    def _is_low_end(self):
+        return bool(self._cfg.get("low_end_mode", False))
+
+    def _apply_low_end_now(self, enabled):
+        """Мгновенно включает/выключает максимальную оптимизацию CPU/GPU/RAM/JNI без перезапуска."""
+        if enabled:
+            self._stop_sensor()
+            self._sync_backdrop_blur(False)
+            self._surfaces = []
+            self._wind_v = 0.0
+            self._slide_v = 0.0
+            # Удаляем активные частицы с decor
+            for view in list(getattr(self, "_particles", ()) or ()):
+                self._remove_view(view)
+            self._particles = []
+            # Срезаем кэш спрайтов до 12 кадров ради экономии RAM
+            frames = getattr(self, "_frames", None)
+            if isinstance(frames, dict):
+                while len(frames) > 12:
+                    frames.pop(next(iter(frames)))
+            # Сбрасываем GPU-трансформации питомца
+            if self._pet is not None:
+                try:
+                    self._pet.setScaleX(1.0)
+                    self._pet.setScaleY(1.0)
+                    self._pet.setRotation(0.0)
+                    self._last_sx = self._last_sy = 1.0
+                    self._last_rot = 0.0
+                except Exception:
+                    pass
+            dbg("perf", "low_end_mode ON: 18fps, no blur/anim/particles/sensor/surfaces, cache=12")
+        else:
+            if self._cfg.get("shake", True):
+                self._start_sensor()
+            self._sync_backdrop_blur()
+            dbg("perf", "low_end_mode OFF: full quality restored")
+        if self._running and not self._paused:
+            self._schedule(self._next_delay())
+
+    def _toggle_low_end_quick(self):
+        nv = not self._is_low_end()
+        self._on_cfg_change("low_end_mode", nv)
+        self._notify("Режим для слабых устройств: %s" % (
+            "ВКЛ (макс. оптимизация)" if nv else "ВЫКЛ (полная графика)"))
+
     def _sensor_wanted(self):
+        if self._is_low_end():
+            return False
         return (self._sensor_listener is None and self._running and not self._paused
                 and not self._unloaded and self._pet is not None and self._cfg.get("shake", True))
 
@@ -6378,7 +6435,8 @@ class PixelAiPlugin(BasePlugin):
         cached = self._frames.get(key)
         if cached is not None:
             return cached
-        if len(self._frames) >= LIMIT_SPRITE_CACHE:
+        cap = 12 if self._is_low_end() else LIMIT_SPRITE_CACHE
+        while len(self._frames) >= cap:
             self._frames.pop(next(iter(self._frames)))
         bmp = self._render_frame(key)
         self._frames[key] = bmp
@@ -7881,13 +7939,14 @@ class PixelAiPlugin(BasePlugin):
         try:
             ts = time.monotonic()
             if ts >= self._ai_pump_at:
-                self._ai_pump_at = ts + 1.0
+                low_end = self._is_low_end()
+                self._ai_pump_at = ts + (2.0 if low_end else 1.0)
                 self._ai_watchdog(ts)
                 self._ai_pump()
                 if self._chat_panel is not None:
                     self._chat_fit()
                 elif self._chat_dialog and ts >= getattr(self, "_fab_dock_at", 0.0):
-                    self._fab_dock_at = ts + 2.5
+                    self._fab_dock_at = ts + (6.0 if low_end else 2.5)
                     self._fab_dock()
                 self._agent_tick()
                 self._work_tick()
@@ -7898,10 +7957,11 @@ class PixelAiPlugin(BasePlugin):
             self._schedule(self._next_delay())
 
     def _next_delay(self):
+        low_end = self._is_low_end()
         if self._pet is None or self._incognito_hidden:
-            return 1000
+            return 2000 if low_end else 1000
         if self._has_open_overlay() and self._state not in ("press", "drag", "pet", "fly"):
-            return 400
+            return 900 if low_end else 400
         ts = time.monotonic()
         active_anim = (
             self._state in ("press", "drag", "pet", "fly", "walk")
@@ -7912,13 +7972,15 @@ class PixelAiPlugin(BasePlugin):
             or (self._expr in ("dizzy", "panic") and ts < self._expr_until)
         )
         if active_anim:
-            return 16
+            return 55 if low_end else 16
         if self._state == "hang":
-            return 33
+            return 100 if low_end else 33
         if self._state == "sleep":
-            return 500
+            return 1200 if low_end else 500
         if self._media and self._state == "idle":
-            return 50
+            return 140 if low_end else 50
+        if low_end:
+            return 650 if (not self._chat_dialog and self._state == "idle") else 500
         return 300 if (not self._chat_dialog and self._state == "idle") else 220
 
     def _dp(self, val):
@@ -7932,7 +7994,8 @@ class PixelAiPlugin(BasePlugin):
         return self._jloc0, self._jloc1
 
     def _bounds(self, ts):
-        if self._bounds_cache is not None and ts - self._bounds_time < 1.2:
+        ttl = 3.0 if self._is_low_end() else 1.2
+        if self._bounds_cache is not None and ts - self._bounds_time < ttl:
             return self._bounds_cache
         dec = self._decor
         sw, sh = dec.getWidth(), dec.getHeight()
@@ -7972,6 +8035,9 @@ class PixelAiPlugin(BasePlugin):
     def _refresh_surfaces(self, ts, force=False):
         """Собирает «полки» UI (панель ввода, пузыри сообщений, бары/кнопки на других экранах)
         с адаптивным троттлингом: 0.35 с при движении, 1.5 с в покое, 0 JNI в кадре анимации."""
+        if self._is_low_end():
+            self._surfaces = []
+            return
         if not force:
             if self._state == "sleep" or self._has_open_overlay():
                 return
@@ -8064,8 +8130,9 @@ class PixelAiPlugin(BasePlugin):
         ts = time.monotonic()
         dt = clamp(ts - self._last_tick, 0.0, 0.05)
         self._last_tick = ts
+        low_end = self._is_low_end()
         if ts >= self._attach_check:
-            self._attach_check = ts + (3.0 if self._pet is not None else 1.2)
+            self._attach_check = ts + ((6.0 if low_end else 3.0) if self._pet is not None else 1.5)
             self._ensure_attached()
             self._vitals_tick(ts)
             self._flush_progress()
@@ -8073,10 +8140,10 @@ class PixelAiPlugin(BasePlugin):
             self._daily_routine_check()
             if self._pet is not None and not self._has_open_overlay():
                 if ts >= getattr(self, "_fab_dock_at", 0.0):
-                    self._fab_dock_at = ts + 2.5
+                    self._fab_dock_at = ts + (6.0 if low_end else 2.5)
                     self._fab_dock()
         if self._pet is not None and not self._has_open_overlay() and ts >= getattr(self, "_chat_poll_at", 0.0):
-            self._chat_poll_at = ts + 0.8
+            self._chat_poll_at = ts + (2.2 if low_end else 0.8)
             self._poll_chat(ts)
         if self._pet is None or self._decor is None or self._incognito_hidden:
             return
@@ -8258,6 +8325,9 @@ class PixelAiPlugin(BasePlugin):
             self._wave_until = ts + 1.5
 
     def _poll_scroll(self, ts):
+        if self._is_low_end():
+            self._last_scroll_pos = None
+            return
         if ts < getattr(self, "_scroll_check", 0.0):
             return
         self._scroll_check = ts + 0.24
@@ -8452,7 +8522,7 @@ class PixelAiPlugin(BasePlugin):
 
     def _auto_minigame(self):
         """Случайная мини-игра на экране (монетки или «Поймай вкусняшку»), раз в 10–20 мин."""
-        if self._has_open_overlay() or self._incognito_hidden or not self._cfg.get("game", True):
+        if self._is_low_end() or self._has_open_overlay() or self._incognito_hidden or not self._cfg.get("game", True):
             return
         self._dbg("game", "auto mini-game")
         if random.random() < 0.5:
@@ -8589,7 +8659,7 @@ class PixelAiPlugin(BasePlugin):
                 arms = "up"
         if ts < self._squash_until and squash == 0:
             squash = 1
-        if eyes in ("open", "sleepy") and st in ("idle", "walk", "hang") and ts < self._blink_until:
+        if eyes in ("open", "sleepy") and st in ("idle", "walk", "hang") and ts < self._blink_until and not self._is_low_end():
             eyes = "blink"
         if legs in ("tuck", "lay") and squash:
             squash = 0
@@ -8601,18 +8671,40 @@ class PixelAiPlugin(BasePlugin):
         return (eyes, look, arms, legs, squash, blush, mouth)
 
     def _render(self, ts):
+        low_end = self._is_low_end()
         key = self._compose(ts)
         if key != self._frame_key:
             self._frame_key = key
             self._pet.setImageBitmap(self._get_frame(key))
         tx = float(self._x)
         ty = float(self._y + self._hop_off)
-        if self._last_tx is None or abs(tx - self._last_tx) > 0.25:
+        eps = 1.0 if low_end else 0.25
+        if self._last_tx is None or abs(tx - self._last_tx) > eps:
             self._last_tx = tx
             self._pet.setTranslationX(tx)
-        if self._last_ty is None or abs(ty - self._last_ty) > 0.25:
+        if self._last_ty is None or abs(ty - self._last_ty) > eps:
             self._last_ty = ty
             self._pet.setTranslationY(ty)
+        if low_end:
+            if self._last_sx != 1.0:
+                self._last_sx = 1.0
+                try:
+                    self._pet.setScaleX(1.0)
+                except Exception:
+                    pass
+            if self._last_sy != 1.0:
+                self._last_sy = 1.0
+                try:
+                    self._pet.setScaleY(1.0)
+                except Exception:
+                    pass
+            if self._last_rot != 0.0:
+                self._last_rot = 0.0
+                try:
+                    self._pet.setRotation(0.0)
+                except Exception:
+                    pass
+            return
         sx, sy = 1.0, 1.0
         if ts < self._squash_until or self._state == "press":
             sx, sy = 1.09, 0.90
@@ -8671,7 +8763,7 @@ class PixelAiPlugin(BasePlugin):
         py = int(clamp((self._y - lo_y) / max(1.0, hi_y - lo_y), 0.0, 1.0) * 1000)
         if not force and (px, py) == getattr(self, "_last_saved_pos", None):
             return
-        self._pos_save_at = ts + 15.0
+        self._pos_save_at = ts + (45.0 if self._is_low_end() else 15.0)
         self._last_saved_pos = (px, py)
         try:
             self.set_setting("pos_x", px)
@@ -8887,7 +8979,7 @@ class PixelAiPlugin(BasePlugin):
             dbg_exc("haptic", err)
 
     def _spawn_particle(self, kind, origin=None):
-        if (self._decor is None or self._pet is None or self._incognito_hidden
+        if (self._is_low_end() or self._decor is None or self._pet is None or self._incognito_hidden
                 or len(self._particles) >= LIMIT_FX_NODES or kind not in FX_KINDS):
             return
         try:
@@ -8972,9 +9064,10 @@ class PixelAiPlugin(BasePlugin):
             self._bubble_at = ts
             self._bubble_full = text if len(text) > BUBBLE_SHORT else ""
             shown = text if len(text) <= BUBBLE_SHORT else text[:BUBBLE_SHORT - 1] + "…"
+            low_end = self._is_low_end()
             pal = self._ui_palette()
-            b_style = clamp(as_int(self._cfg.get("ui_pet_bubble", 2), 2), 0, 2)
-            alpha_pct = clamp(self._nget("ui_alpha_pct"), 0, 85)
+            b_style = 0 if low_end else clamp(as_int(self._cfg.get("ui_pet_bubble", 2), 2), 0, 2)
+            alpha_pct = 0 if low_end else clamp(self._nget("ui_alpha_pct"), 0, 85)
             b_rad = max(4, pal["radius"])
             bg = GradientDrawable()
             if b_style == 1:
@@ -9009,17 +9102,17 @@ class PixelAiPlugin(BasePlugin):
             if self._decor is not None:
                 self._bubble.setMaxWidth(int(min(self._dp(300), max(self._dp(160), self._decor.getWidth() - self._dp(24)))))
             try:
-                self._bubble.setElevation(float(AndroidUtilities.dp(3)))
+                self._bubble.setElevation(0.0 if low_end else float(AndroidUtilities.dp(3)))
             except Exception:
                 pass
             self._bubble.setClickable(bool(self._bubble_full))
             self._bubble.animate().cancel()
             self._bubble.setText(shown)
             self._bubble.setVisibility(View.VISIBLE)
-            self._bubble.setAlpha(0.0)
+            self._bubble.setAlpha(1.0 if low_end else 0.0)
             self._bubble_gen += 1
             self._bubble_visible = True
-            self._bubble_fade_in = True
+            self._bubble_fade_in = not low_end
             self._bubble_until = ts + (2.2 if quick else clamp(2.6 + len(shown) * 0.05, 2.6, 10.0))
         except Exception as err:
             dbg_exc("speech_bubble", err)
@@ -9031,6 +9124,13 @@ class PixelAiPlugin(BasePlugin):
         self._bubble_gen += 1
         self._bubble_visible = self._bubble_fade_in = False
         self._bubble_prio = PRIO_IDLE
+        if self._is_low_end():
+            try:
+                view.animate().cancel()
+                view.setVisibility(View.GONE)
+            except Exception:
+                pass
+            return
         gen = self._bubble_gen
 
         def _done():
@@ -10454,7 +10554,7 @@ class PixelAiPlugin(BasePlugin):
     def _poll_media(self, ts):
         if ts < self._media_check:
             return
-        self._media_check = ts + 1.5
+        self._media_check = ts + (4.5 if self._is_low_end() else 1.5)
         cur = None
         if self._cfg.get("dance", True):
             try:
@@ -10501,6 +10601,8 @@ class PixelAiPlugin(BasePlugin):
         return None
 
     def _poll_typing(self, now):
+        if self._is_low_end():
+            return
         if now < self._type_check:
             return
         self._type_check = now + 2.0
@@ -10549,7 +10651,7 @@ class PixelAiPlugin(BasePlugin):
     def _poll_presence(self, now):
         if now < self._presence_check:
             return
-        self._presence_check = now + 4.0
+        self._presence_check = now + (12.0 if self._is_low_end() else 4.0)
         if not self._chat_dialog or self._chat_dialog < 0:
             self._presence = None
             return
@@ -10673,7 +10775,7 @@ class PixelAiPlugin(BasePlugin):
         now = time.monotonic()
         if not force and now < getattr(self, "_progress_save_at", 0.0):
             return
-        self._progress_save_at = now + 25.0
+        self._progress_save_at = now + (60.0 if self._is_low_end() else 25.0)
         self._progress_dirty = False
         dirty = getattr(self, "_dirty_stats", None) or set()
         keys = list(dirty)
@@ -11227,6 +11329,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _pet_bring_picture(self, manual=False, query=None):
         """Питомец приносит реальное фото из интернета: по запросу query, по теме чата (с ключом) или случайное."""
+        if not manual and self._is_low_end():
+            return
         if getattr(self, "_pic_busy", False):
             return
         self._pic_busy = True
@@ -11430,6 +11534,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _anim_sheet_in(self, root, card):
         """Нативный выезд шторки Telegram Android: EASE_OUT_QUINT 260мс + мягкий fade подложки."""
+        if self._is_low_end():
+            return
         interp = self._tg_interp("ease_out_quint")
         try:
             root.setAlpha(0.0)
@@ -11453,7 +11559,7 @@ class PixelAiPlugin(BasePlugin):
         """Плавное закрытие шторки в стиле Telegram (сдвиг вниз + fade 175мс, EASE_OUT_QUINT)."""
         if root is None:
             return
-        if getattr(self, "_unloaded", False):
+        if getattr(self, "_unloaded", False) or self._is_low_end():
             self._remove_view(root)
             if on_done:
                 on_done()
@@ -11481,6 +11587,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _anim_msg_in(self, view):
         """Плавное появление нового сообщения в стиле Telegram (сдвиг +14dp → 0, scale 0.96 → 1.0)."""
+        if self._is_low_end():
+            return
         try:
             view.setAlpha(0.0)
             view.setTranslationY(float(AndroidUtilities.dp(14)))
@@ -11496,6 +11604,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _anim_icon_morph(self, view):
         """Упругий морфинг круглой кнопки (Отправка ↔ Стоп) в стиле Telegram."""
+        if self._is_low_end():
+            return
         try:
             view.setScaleX(0.74)
             view.setScaleY(0.74)
@@ -11509,6 +11619,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _anim_pop_in(self, view):
         """Лёгкая упругая анимация появления карточки / нового пузыря."""
+        if self._is_low_end():
+            return
         try:
             view.setAlpha(0.0)
             view.setScaleX(0.93)
@@ -11523,6 +11635,8 @@ class PixelAiPlugin(BasePlugin):
 
     def _anim_tap_bounce(self, view):
         """Тактильный микро-отклик кнопки при нажатии."""
+        if self._is_low_end():
+            return
         try:
             view.setScaleX(0.92)
             view.setScaleY(0.92)
@@ -11548,14 +11662,15 @@ class PixelAiPlugin(BasePlugin):
 
     def _ui_palette(self):
         """Нативная дизайн-система Telegram Android (реальные ключи Theme.getColor) + OLED / Blur / Светлый."""
+        low_end = self._is_low_end()
         theme = clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, 3)
         rad_idx = clamp(as_int(self._cfg.get("ui_radius", 1), 1), 0, 2)
         font_idx = clamp(as_int(self._cfg.get("ui_font", 1), 1), 0, 2)
-        bg_style = clamp(as_int(self._cfg.get("ui_bg_style", 1), 1), 0, 3)
+        bg_style = 0 if low_end else clamp(as_int(self._cfg.get("ui_bg_style", 1), 1), 0, 3)
         b_style = clamp(as_int(self._cfg.get("ui_bubble_style", 2), 2), 0, 2)
-        blur_on = bool(self._cfg.get("ui_blur_enabled", True))
+        blur_on = False if low_end else bool(self._cfg.get("ui_blur_enabled", True))
         blur_pct = clamp(self._nget("ui_blur_pct"), 0, 100) if blur_on else 0
-        alpha_pct = clamp(self._nget("ui_alpha_pct"), 0, 85)
+        alpha_pct = 0 if low_end else clamp(self._nget("ui_alpha_pct"), 0, 85)
         rad_pct = clamp(self._nget("ui_radius_pct"), 0, 100)
         radius = int(round(28.0 * rad_pct / 100.0))
         font_delta = (-1.5, 0.0, 2.0)[font_idx]
@@ -11744,14 +11859,29 @@ class PixelAiPlugin(BasePlugin):
                 "service_bg": as_java_color(0x551A1E24),
                 "service_text": as_java_color(0xFFD5DCE6),
             }
-        if bg_style == 3:
+        if bg_style == 3 and not low_end:
             pal["canvas"] = as_java_color(0xC80B0F17 if pal["dark"] else 0xDCE9EFF5)
             pal["sheet"] = as_java_color(0xDA131822 if pal["dark"] else 0xE8FFFFFF)
-        if b_style == 1:
+        if b_style == 1 and not low_end:
             pal["bubble_in"] = as_java_color(0xCC1C2230 if pal["dark"] else 0xE8FFFFFF)
             pal["bubble_out"] = as_java_color((pal["accent_int"] & 0xFFFFFF) | 0xCC000000)
         elif b_style == 2:
             pal["bubble_in"] = as_java_color(0x00000000)
+        if low_end:
+            # Режим слабых устройств: 100% непрозрачные плоские поверхности без alpha-overdraw и Blur
+            pal["glass"] = False
+            pal["blur_on"] = False
+            pal["blur_pct"] = 0
+            pal["alpha_pct"] = 0
+            pal["low_end"] = True
+            for k in ("canvas", "sheet", "card", "pill", "input_bg", "header"):
+                if k in pal:
+                    pal[k] = as_java_color((int(pal[k]) & 0xFFFFFF) | 0xFF000000)
+        else:
+            pal.setdefault("blur_on", blur_on)
+            pal.setdefault("blur_pct", blur_pct)
+            pal.setdefault("alpha_pct", alpha_pct)
+            pal["low_end"] = False
         return pal
 
     def _round_radii_bg(self, color, radii_dp, stroke=None):
@@ -12065,10 +12195,11 @@ class PixelAiPlugin(BasePlugin):
         if not accent:
             bg.setStroke(max(1, AndroidUtilities.dp(0.8)), pal["rim"])
         btn.setBackground(bg)
-        try:
-            btn.setElevation(float(AndroidUtilities.dp(4)))
-        except Exception:
-            pass
+        if not pal.get("low_end"):
+            try:
+                btn.setElevation(float(AndroidUtilities.dp(4)))
+            except Exception:
+                pass
         btn.setClickable(True)
         btn.setOnClickListener(self._keep_listener(ClickProxy(lambda v: (
             self._anim_tap_bounce(v), self._try("кнопка " + str(label), fn)))))
@@ -15217,7 +15348,7 @@ class PixelAiPlugin(BasePlugin):
         mode = as_int(self._cfg.get("watch_mode", 0), 0)
         if mode < 2 or now < self._news_check:
             return
-        self._news_check = now + 2.5
+        self._news_check = now + (8.0 if self._is_low_end() else 2.5)
         if self._incognito_hidden or not self._chat_dialog or self._pet is None:
             return
         if self._is_chat_incognito(self._chat_dialog):
@@ -16373,30 +16504,66 @@ class PixelAiPlugin(BasePlugin):
             return None
 
     def _encode_image_b64(self, ref, max_dim=1024):
-        """Сжимает картинку (путь или content:// URI) в JPEG <= 1024px и кодирует в data:image/jpeg;base64,…"""
+        """Сжимает картинку (путь или content:// URI) в JPEG <= 1024px (768px в режиме слабых устройств)."""
         sref = str(ref or "")
+        low_end = self._is_low_end()
+        if low_end:
+            max_dim = min(max_dim, 768)
+        jpeg_q = 72 if low_end else 82
         try:
             bf = jclass("android.graphics.BitmapFactory")
             baos_cls = jclass("java.io.ByteArrayOutputStream")
+            opts_cls = jclass("android.graphics.BitmapFactory$Options")
             bmp = None
+            # Сначала читаем габариты с inSampleSize, чтобы не получить OOM на слабых телефонах
             if sref.startswith("content://"):
                 act = self._current_activity()
                 if act is not None:
-                    ins = act.getContentResolver().openInputStream(Uri.parse(sref))
+                    cr = act.getContentResolver()
+                    sample = 1
+                    try:
+                        ob = opts_cls()
+                        ob.inJustDecodeBounds = True
+                        ins0 = cr.openInputStream(Uri.parse(sref))
+                        if ins0 is not None:
+                            try:
+                                bf.decodeStream(ins0, None, ob)
+                            finally:
+                                ins0.close()
+                        bw0, bh0 = int(ob.outWidth or 0), int(ob.outHeight or 0)
+                        while max(bw0, bh0) // max(1, sample * 2) >= max_dim:
+                            sample *= 2
+                    except Exception:
+                        sample = 2 if low_end else 1
+                    ins = cr.openInputStream(Uri.parse(sref))
                     if ins is not None:
                         try:
-                            bmp = bf.decodeStream(ins)
+                            o2 = opts_cls()
+                            o2.inSampleSize = sample
+                            bmp = bf.decodeStream(ins, None, o2)
                         finally:
                             ins.close()
             else:
-                bmp = bf.decodeFile(sref)
+                sample = 1
+                try:
+                    ob = opts_cls()
+                    ob.inJustDecodeBounds = True
+                    bf.decodeFile(sref, ob)
+                    bw0, bh0 = int(ob.outWidth or 0), int(ob.outHeight or 0)
+                    while max(bw0, bh0) // max(1, sample * 2) >= max_dim:
+                        sample *= 2
+                except Exception:
+                    sample = 2 if low_end else 1
+                o2 = opts_cls()
+                o2.inSampleSize = sample
+                bmp = bf.decodeFile(sref, o2)
             if bmp is not None:
                 w, h = int(bmp.getWidth()), int(bmp.getHeight())
                 if max(w, h) > max_dim and max(w, h) > 0:
                     scale = float(max_dim) / float(max(w, h))
-                    bmp = Bitmap.createScaledBitmap(bmp, max(1, int(w * scale)), max(1, int(h * scale)), True)
+                    bmp = Bitmap.createScaledBitmap(bmp, max(1, int(w * scale)), max(1, int(h * scale)), not low_end)
                 out = baos_cls()
-                bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                bmp.compress(Bitmap.CompressFormat.JPEG, jpeg_q, out)
                 raw = bytes(out.toByteArray())
                 return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
         except Exception:
@@ -16626,7 +16793,8 @@ class PixelAiPlugin(BasePlugin):
         as_lp.bottomMargin = AndroidUtilities.dp(8)
         card.addView(alb_scroll, as_lp)
 
-        imgs = self._scan_recent_images(30, album=album)
+        low_end = self._is_low_end()
+        imgs = self._scan_recent_images(15 if low_end else 30, album=album)
         scroll = ScrollView(activity)
         self._try("photo scroll", scroll.setVerticalScrollBarEnabled, False)
         grid_box = LinearLayout(activity)
@@ -16709,7 +16877,8 @@ class PixelAiPlugin(BasePlugin):
                 for iv, ref in targets:
                     if getattr(self, "_thumb_gen", 0) != gen or getattr(self, "_unloaded", False):
                         break
-                    bmp = self._decode_thumb_bitmap(ref, max(120, min(220, tile)))
+                    thumb_px = 96 if low_end else max(120, min(220, tile))
+                    bmp = self._decode_thumb_bitmap(ref, thumb_px)
                     if bmp is not None:
                         loaded += 1
                         self._on_ui(lambda v=iv, b=bmp: v.setImageBitmap(b))
@@ -17071,7 +17240,7 @@ class PixelAiPlugin(BasePlugin):
             if banner is not None:
                 box.addView(banner)
             return
-        tail = self._chat_log[-60:]
+        tail = self._chat_log[-20:] if self._is_low_end() else self._chat_log[-60:]
         pal = self._ui_palette()
         for idx_e, entry in enumerate(tail):
             if entry.get("role") == "sys":
@@ -17395,6 +17564,8 @@ class PixelAiPlugin(BasePlugin):
              lambda: (self._close_panel(), self._show_accessories_manager())),
             ("🖌 Стиль UI: %s" % UI_THEME_ITEMS[clamp(as_int(self._cfg.get("ui_theme", 0), 0), 0, 3)].split(" ")[0],
              lambda: (self._close_panel(), self._show_ui_theme_picker())),
+            ("⚡ Слабые устройства: %s" % ("вкл" if self._is_low_end() else "выкл"),
+             lambda: (self._close_panel(), self._toggle_low_end_quick())),
             ("📰 Дайджест каналов", lambda: (self._close_panel(), self._show_digest_quick())),
             ("🖼 Притащи картинку!", lambda: (self._close_panel(), self._pet_bring_picture(manual=True))),
             ("🪑 Посадить / поднять питомца", lambda: (self._close_panel(), self._do_action({"do": "sit"}))),
@@ -17942,9 +18113,9 @@ class PixelAiPlugin(BasePlugin):
             "Лимит: %s из %s токенов • память %d сообщ. • ответ %d ток." % (
                 format(used, ","), format(cap, ","), self._nget("ai_hist_msgs"),
                 self._nget("ai_resp_tokens")),
-            "Сейчас: запущен %s • чат %s • питомец на экране %s • скрыт %s • пауза %s • состояние %s" % (
+            "Сейчас: запущен %s • чат %s • питомец на экране %s • скрыт %s • пауза %s • состояние %s • слаб.устр %s" % (
                 self._running, self._chat_dialog, self._pet is not None, self._incognito_hidden,
-                self._paused, self._state),
+                self._paused, self._state, self._is_low_end()),
             "Питомец: маскот %s • гравитация %s • y=%.0f • локал URL: %s • дайджест каналов: %d" % (
                 MASCOT_ITEMS[clamp(as_int(self._cfg.get("pet_mascot", 0), 0), 0, len(MASCOT_ITEMS) - 1)],
                 bool(self._cfg.get("gravity", False)), as_float(getattr(self, "_y", 0.0), 0.0),

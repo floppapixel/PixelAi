@@ -1730,7 +1730,17 @@ def test_runtime():
         p_pl._work_trace_add("⏳ send_file(name=pixelfloppa/index.html)")
         p_pl._work_trace_add("✅ send_file → ок")
         assert len(p_pl._work_trace) == 1 and p_pl._work_trace[0].startswith("✅ send_file"), p_pl._work_trace
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution + Public Downloads Export verified")
+        # 33u. exteraPlugins moderation defaults (Rule 1.2/1.3: zero background net/privacy opt-ins by default + clean unload)
+        p_mod = make_instance(ns, tmpdir)
+        p_mod._reload_cfg()
+        for priv_k in ("pet_bring_pic", "ai_allow_location", "perm_online_status", "perm_typing_read", "ai_watch", "ai_allow_sandbox_cfg"):
+            assert p_mod._cfg.get(priv_k) is False, f"{priv_k} must default to False for exteraPlugins Rule 1.2/1.3!"
+        assert ns["__min_version__"] >= "13.1.1" and ns["__author__"] == "@pixelfloppa"
+        p_mod._ai_cur = {"cancelled": False}
+        p_mod._gallery_hooked = True
+        p_mod.on_plugin_unload()
+        assert p_mod._unloaded is True and p_mod._ai_cur is None and p_mod._gallery_hooked is False
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution + Public Downloads Export + Moderation Audit verified")
 
 
 if __name__ == "__main__":

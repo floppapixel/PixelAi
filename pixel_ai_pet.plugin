@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 """
 PixelAi v0.1 — пиксельный питомец-тамагочи и AI-агент для exteraGram.
-Полноценный чат с питомцем (кнопка внизу) и история чатов, журнал реплик,
-очередь запросов к AI, реестр инструментов (файлы, правка файла, поиск по файлам,
-веб, настройки, агент), нативный function calling (DeepSeek, OpenAI, OpenRouter,
-Groq, Cloudflare, Anthropic, локальная llama.cpp/Ollama), загрузка AI-скиллов (.md/.txt),
-агент: напоминания, черновики, память о пользователе, план, вопрос пользователю;
-отправка файлов в «Избранное» или своего бота, режим «Авто», единые разрешения AI и агента,
-обучение при первой установке, загрузка GGUF-моделей, редактор спрайтов и своих аксессуаров
-(до 3 одновременно), каталог моделей, до 10 API-ключей с ротацией.
+Полноценный и плавающий чат с питомцем, история чатов и журнал реплик,
+очередь запросов к AI, реестр инструментов (файлы и проекты в песочнице, правка,
+glob/поиск, веб, настройки, агент), нативный function calling (DeepSeek, OpenAI,
+OpenRouter, Groq, Cloudflare, Anthropic, локальная llama.cpp/Ollama), AI-скиллы
+(.md/.txt), планы и профили задач (Авто/План/Код/Ревью), память и персонализация,
+единые 3-ступенчатые разрешения AI и уровни чата, дайджест каналов, обучение при
+установке, редактор спрайтов 18×13 и своих аксессуаров со слоями, 3 уровня оптимизации.
 """
 
 import ast
@@ -44,14 +43,13 @@ from android.net import Uri
 from android.os import Build, Environment, Handler, Looper
 from android.text import TextUtils
 from android.util import TypedValue
-from android.view import Gravity, KeyEvent, MotionEvent, Surface, SurfaceView, TextureView, View, ViewGroup
-from android.view.animation import AccelerateInterpolator, OvershootInterpolator
+from android.view import Gravity, KeyEvent, MotionEvent, Surface, View, ViewGroup
+from android.view.animation import OvershootInterpolator
 from android.webkit import WebView
 from android.widget import (
     EditText, FrameLayout, HorizontalScrollView, ImageView, LinearLayout,
     ScrollView, TextView, Toast,
 )
-from androidx.recyclerview.widget import RecyclerView
 
 from org.telegram.messenger import (
     AndroidUtilities, MediaController, MessagesController,
@@ -2253,6 +2251,22 @@ class PixelAiPlugin(BasePlugin):
         self._save_position(force=True)
         _dbg_flush()
         self._pending_actions = []
+        cur_ai = getattr(self, "_ai_cur", None)
+        if isinstance(cur_ai, dict):
+            cur_ai["cancelled"] = True
+        self._ai_cur = None
+        self._ai_busy = False
+        try:
+            self._ai_queue.clear()
+        except Exception:
+            pass
+        for tm in list((getattr(self, "_vote_timers", None) or {}).values()):
+            try:
+                tm.cancel()
+            except Exception:
+                pass
+        self._vote_timers = {}
+        self._gallery_hooked = False
         if self._handler is not None and self._tick_r is not None:
             self._handler.removeCallbacks(self._tick_r)
         delegate = self._msg_delegate
@@ -2881,8 +2895,8 @@ class PixelAiPlugin(BasePlugin):
             self._toggle("dance", "Танцы под музыку", "", "msg_voice_headphones", True),
             self._toggle("game", "Игра с монетками", "", "msg_reactions", True),
             self._toggle("pet_bring_pic", "Приносит картинки",
-                         "Иногда притаскивает фото/открытку",
-                         "msg_photo_settings", True),
+                         "Иногда приносит фото из сети",
+                         "msg_photo_settings", False),
             self._toggle("haptics", "Вибрация", "", "msg_sticker", True),
         ]
 
@@ -3673,7 +3687,7 @@ class PixelAiPlugin(BasePlugin):
             "editor_js": True, "editor_net": False, "downloads_dir": True,
             "mini_chat": True, "watch_mode": 0, "watch_channels_only": True,
             "anger_actions": True, "growth_size": True, "tamagotchi": True,
-            "chat_button": True, "inbox_local": False, "pet_bring_pic": True,
+            "chat_button": True, "inbox_local": False, "pet_bring_pic": False,
             "digest_enabled": False, "digest_hour": 9, "agent_paused": False,
             "ai_allow_location": False, "ai_allow_settings": True, "ai_allow_sandbox_cfg": False,
             "ai_perm_level": 1,
@@ -9244,7 +9258,7 @@ class PixelAiPlugin(BasePlugin):
             return
         if ts - self._session_start > 3600 and random.random() < 0.25:
             self._react("break")
-        if (in_chat and self._cfg.get("pet_bring_pic", True)
+        if (in_chat and self._cfg.get("pet_bring_pic", False)
                 and ts >= getattr(self, "_next_bring_pic", 0.0) and random.random() < 0.08):
             self._next_bring_pic = ts + random.uniform(2400.0, 4800.0)
             self._pet_bring_picture(manual=False)

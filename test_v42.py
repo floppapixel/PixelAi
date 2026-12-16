@@ -1647,7 +1647,54 @@ def test_runtime():
         assert p_mem._env_notes_text() == ""
         p_mem._clear_agent_memory()
         assert len(p_mem._agent_count("env")) == 0 and len(p_mem._agent_count("prefs")) == 0
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab verified")
+
+        # 33s. Multi-step plan execution fix: effective tool rounds, DeepSeek final chain flatten, Proceed write bypass & vector bitmaps
+        p_pl = make_instance(ns, tmpdir)
+        assert ns["NUM_SETTINGS"]["ai_tool_rounds"][1] == 6 and ns["NUM_SETTINGS"]["ai_tool_rounds"][3] == 20
+        p_pl._cfg["ai_tool_rounds"] = 3
+        p_pl._cfg["ai_task_profile"] = 0
+        p_pl._work_plan = []
+        p_pl._plan_exec_until = 0.0
+        assert p_pl._effective_tool_rounds({"kind": "chat"}) == 3
+        p_pl._cfg["ai_task_profile"] = 2  # Code profile
+        assert p_pl._effective_tool_rounds({"kind": "chat"}) >= 12
+        p_pl._cfg["ai_task_profile"] = 0
+        p_pl._work_plan = [{"step": "s1", "status": "in_progress"}]
+        assert p_pl._effective_tool_rounds({"kind": "chat"}) >= 12
+        p_pl._work_plan = []
+        p_pl._plan_exec_until = ns["time"].monotonic() + 120.0
+        assert p_pl._effective_tool_rounds({"kind": "chat"}) >= 12
+        # Flatten tool chain so final turn with tools=None has zero orphan role:"tool"
+        raw_chain = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "Сделай сайт"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "write_file", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "write_file", "content": "ок: сохранён web/index.html"},
+        ]
+        flat = p_pl._flatten_tool_chain_for_final(raw_chain)
+        assert all(m.get("role") != "tool" and "tool_calls" not in m for m in flat), flat
+        assert any("write_file" in str(m.get("content", "")) and "web/index.html" in str(m.get("content", "")) for m in flat), flat
+        # Explicit Proceed (_plan_exec_until) allows write_file when perm=1 (Ask), but NEVER bypasses perm=0 (Deny)
+        pl_dir = os.path.join(tmpdir, "plan_exec_dir")
+        os.makedirs(pl_dir, exist_ok=True)
+        p_pl._code_dir = lambda: pl_dir
+        p_pl._cfg["ai_tools_files"] = True
+        p_pl._cfg["ai_perm_level"] = 1  # Default
+        p_pl._cfg["perm_files_write"] = 1  # Ask
+        p_pl._plan_exec_until = ns["time"].monotonic() + 120.0
+        res_ok = p_pl._run_tool({"do": "write_file", "name": "app/main.html", "content": "<h1>Plan OK</h1>"}, {"file"})
+        assert "ок" in res_ok and os.path.isfile(os.path.join(pl_dir, "app", "main.html")), res_ok
+        p_pl._cfg["perm_files_write"] = 0  # Explicitly disabled -> MUST still deny!
+        res_deny = p_pl._run_tool({"do": "write_file", "name": "app/blocked.html", "content": "no"}, {"file"})
+        assert not os.path.exists(os.path.join(pl_dir, "app", "blocked.html")) and ("запрещ" in res_deny.lower() or "выкл" in res_deny.lower()), res_deny
+        # Crisp Canvas bitmaps for steps/votes/chevron run cleanly without raising
+        for st_name in ("done", "in_progress", "pending"):
+            assert p_pl._step_badge_bitmap(st_name, 0xFF2AABEE, 0xFF444444) is not None
+        assert p_pl._vote_icon_bitmap(True, 0xFF8E9BA8) is not None
+        assert p_pl._vote_icon_bitmap(False, 0xFF8E9BA8) is not None
+        assert p_pl._chevron_bitmap(True, 0xFF8E9BA8) is not None
+        assert p_pl._chevron_bitmap(False, 0xFF8E9BA8) is not None
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution verified")
 
 
 if __name__ == "__main__":

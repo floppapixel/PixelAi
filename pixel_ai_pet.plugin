@@ -659,7 +659,7 @@ NUM_SETTINGS = {
     "ai_check_cd": ("int", 60, 5, 3600, "Пауза проверки, сек"),
     "ai_temp": ("float", 0.7, 0.0, 2.0, "Температура AI"),
     "ai_timeout": ("int", 60, 10, 300, "Таймаут, сек"),
-    "ai_tool_rounds": ("int", 3, 0, 8, "Шагов инструментов"),
+    "ai_tool_rounds": ("int", 6, 0, 20, "Шагов инструментов"),
     "chat_log_max": ("int", 150, 20, 600, "Сообщений в журнале"),
     "fab_pos_x": ("int", 90, 0, 100, "Сдвиг X (%)"),
     "fab_pos_y": ("int", 82, 5, 95, "Сдвиг Y (%)"),
@@ -6580,7 +6580,11 @@ class PixelAiPlugin(BasePlugin):
             self._work_trace_add("🚫 Запрещено: %s" % do)
             return "%s: запрещено в «Разрешения AI»" % do
         if policy == "ask" and do != "send_file" and not action.get("_approved"):
-            return self._request_tool_approval(action, pk)
+            # Если пользователь сам нажал «Выполнить» на плане — разрешаем запись/правку в песочнице на этот прогон
+            if pk == "perm_files_write" and time.monotonic() < float(getattr(self, "_plan_exec_until", 0.0) or 0.0):
+                policy = "allow"
+            else:
+                return self._request_tool_approval(action, pk)
         dbg("tool", "%s" % do)
         self._set_expr("code", 4.0)
         brief_arg = ""
@@ -15007,6 +15011,41 @@ class PixelAiPlugin(BasePlugin):
             return fail()
         return True
 
+    def _effective_tool_rounds(self, req=None):
+        base = self._nget("ai_tool_rounds")
+        if base <= 0:
+            return 0
+        # В профиле Код / при активном плане или после нажатия «Выполнить» даём достаточно раундов довести план до конца
+        if (self._task_profile() == 2
+                or bool(getattr(self, "_work_plan", None))
+                or time.monotonic() < float(getattr(self, "_plan_exec_until", 0.0) or 0.0)):
+            return max(base, 12)
+        return base
+
+    def _flatten_tool_chain_for_final(self, chain):
+        """Сворачивает историю tool_calls в обычный текст, чтобы модели (DeepSeek/OpenRouter) не возвращали
+        пустой content=0 когда tools=None на финальном раунде."""
+        notes = []
+        for msg in (chain or []):
+            if not isinstance(msg, dict):
+                continue
+            r = msg.get("role")
+            if r == "tool":
+                c = str(msg.get("content") or "").strip()
+                if c:
+                    notes.append("- " + c[:500])
+            elif r == "assistant":
+                tcs = msg.get("tool_calls") or []
+                names = [str((tc.get("function") or {}).get("name") or "") for tc in tcs if isinstance(tc, dict)]
+                if names:
+                    notes.append("[вызваны инструменты: %s]" % ", ".join(n for n in names if n))
+        summary = "\n".join(notes)[-4000:] if notes else "(инструменты выполнены)"
+        return [{"role": "user", "content": (
+            "Итоги выполненных шагов и инструментов:\n" + summary +
+            "\n\nТеперь дай пользователю понятный, полный и полезный финальный ответ по результатам "
+            "(без новых вызовов инструментов)."
+        )}]
+
     def _ai_build(self, req):
         """system + история + первый вопрос + цепочка продолжений; решает режим инструментов."""
         purpose = req["purpose"]
@@ -15035,11 +15074,13 @@ class PixelAiPlugin(BasePlugin):
                 system += self._protocol_text(tools)
         elif level == "emotion":
             system += DIRECTOR_LITE
-        rounds = self._nget("ai_tool_rounds")
+        rounds = self._effective_tool_rounds(req)
+        final_chain = req["chain"]
         if req["depth"] >= rounds and req["chain"]:
-            # последний шаг: инструменты убираем, чтобы модель дала финальный ответ
+            # последний шаг: инструменты убираем и сворачиваем tool-историю в чистый текст (иначе DeepSeek отдаёт 0 симв.)
             req["tools"] = None
-            system += "\nИнструменты больше не вызывай — дай финальный ответ."
+            system += "\nИнструменты больше не вызывай — дай финальный ответ по результатам."
+            final_chain = self._flatten_tool_chain_for_final(req["chain"])
         header = self._ctx_header(req["dialog"], purpose)
         notes = self._env_notes_text() if purpose in ("chat", "ask", "ai") else ""
         if notes:
@@ -15065,7 +15106,7 @@ class PixelAiPlugin(BasePlugin):
             else:
                 question = {"role": "user", "content": req["prompt"]}
             req["head"] = history + [question]
-        req["messages"] = [{"role": "system", "content": system}] + req["head"] + req["chain"]
+        req["messages"] = [{"role": "system", "content": system}] + req["head"] + final_chain
         max_tokens = self._nget("ai_resp_tokens")
         if auto:
             max_tokens = min(max_tokens, 200)
@@ -15603,7 +15644,7 @@ class PixelAiPlugin(BasePlugin):
             self._ai_continue(req, plain, local, web, native)
             return
         # Если модель вызвала только emote/act и не написала текст — просим её ответить текстом вместо «Готово.»!
-        if not plain.strip() and anim_acks and req["depth"] < self._nget("ai_tool_rounds"):
+        if not plain.strip() and anim_acks and req["depth"] < self._effective_tool_rounds(req):
             self._ai_continue(req, plain, anim_acks, [], native)
             return
         if not plain.strip() and req["raw_tool_calls"] and not req.get("tool_note_shown"):
@@ -15653,9 +15694,10 @@ class PixelAiPlugin(BasePlugin):
         """Результаты инструментов уходят модели; когда лимит шагов исчерпан — финальный ответ."""
         if self._unloaded or req.get("cancelled"):
             return
-        rounds = self._nget("ai_tool_rounds")
+        rounds = self._effective_tool_rounds(req)
         depth = req["depth"] + 1
-        if not pairs or depth > rounds or all("запрос подтверждения" in str(t) for _cid, t in pairs):
+        any_pending_approval = any("запрос подтверждения" in str(t) for _cid, t in pairs)
+        if not pairs or depth > rounds or any_pending_approval:
             self._ai_deliver(req, plain or (self._tools_summary(pairs) if pairs else ""), {})
             return
         web_used = "web" in (req.get("tool_set") or ())
@@ -18112,9 +18154,14 @@ class PixelAiPlugin(BasePlugin):
                 bubble.setElevation(float(AndroidUtilities.dp(1)))
             except Exception:
                 pass
-        pad_x, pad_y = AndroidUtilities.dp(13), AndroidUtilities.dp(8)
+        is_full_bot = (not owner) and (role == "bot") and (
+            bool(entry.get("plan")) or bool(entry.get("tools")) or pal.get("b_style", 0) == 2
+        )
+        pad_x = AndroidUtilities.dp(6 if (is_full_bot and pal.get("b_style", 0) == 2) else 13)
+        pad_y = AndroidUtilities.dp(8)
         bubble.setPadding(pad_x, pad_y, pad_x, AndroidUtilities.dp(6))
-        inner_w = max(AndroidUtilities.dp(120), int(max_w) - pad_x * 2)
+        eff_max_w = int(max_w * 1.16) if is_full_bot else int(max_w)
+        inner_w = max(AndroidUtilities.dp(150), eff_max_w - pad_x * 2)
         if role == "note":
             fresh = bool(entry.get("new"))
             where = str(entry.get("chat") or "")
@@ -18134,18 +18181,18 @@ class PixelAiPlugin(BasePlugin):
             if not owner and (plan_items or used_tools):
                 sc_view = self._build_steps_card(
                     ctx, plan_items, used_tools, elapsed_s, pal,
-                    expanded=bool(plan_items),
+                    expanded=bool(plan_items), max_w=inner_w,
                 )
                 slp = LinearLayout.LayoutParams(-1, -2)
                 slp.bottomMargin = AndroidUtilities.dp(8)
                 bubble.addView(sc_view, slp)
             bubble.addView(self._rich_text(ctx, entry.get("text", ""), text_color, inner_w),
-                           LinearLayout.LayoutParams(-2, -2))
+                           LinearLayout.LayoutParams(-1 if is_full_bot else -2, -2))
             if not owner and plan_items:
                 has_open = any(it.get("status") != "done" for it in plan_items)
                 if entry.get("plan_proceed") or has_open:
                     p_card = self._build_plan_proceed_card(
-                        ctx, plan_items, entry.get("plan_title") or "План реализации", pal
+                        ctx, plan_items, entry.get("plan_title") or "План реализации", pal, max_w=inner_w
                     )
                     plp = LinearLayout.LayoutParams(-1, -2)
                     plp.topMargin = AndroidUtilities.dp(8)
@@ -18154,28 +18201,60 @@ class PixelAiPlugin(BasePlugin):
             foot.setOrientation(LinearLayout.HORIZONTAL)
             foot.setGravity(Gravity.CENTER_VERTICAL)
             flp = LinearLayout.LayoutParams(-1, -2)
-            flp.topMargin = AndroidUtilities.dp(5)
+            flp.topMargin = AndroidUtilities.dp(6)
             if not owner and role == "bot":
                 vote_state = {"v": entry.get("vote", 0)}
-                def _mini_act(sym, tip_fn, tint_sub=True):
-                    b = self._text_block(ctx, sym, pal["sub"] if tint_sub else pal["accent"], 13.0)
-                    b.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(3), AndroidUtilities.dp(12), AndroidUtilities.dp(2))
+                def _mini_icon(icon_names, fallback_txt, tip_fn):
+                    dr = self._tg_drawable(ctx, icon_names, pal["sub"]) if ctx is not None else None
+                    if dr is not None:
+                        iv = ImageView(ctx)
+                        iv.setImageDrawable(dr)
+                        iv.setScaleType(ImageView.ScaleType.FIT_CENTER)
+                        p_ic = AndroidUtilities.dp(5)
+                        iv.setPadding(p_ic, p_ic, p_ic, p_ic)
+                        iv.setClickable(True)
+                        iv.setOnClickListener(self._keep_listener(ClickProxy(tip_fn), "render"))
+                        ilp = LinearLayout.LayoutParams(AndroidUtilities.dp(28), AndroidUtilities.dp(28))
+                        ilp.rightMargin = AndroidUtilities.dp(4)
+                        foot.addView(iv, ilp)
+                        return iv
+                    b = self._text_block(ctx, fallback_txt, pal["sub"], 12.0)
+                    b.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(3), AndroidUtilities.dp(10), AndroidUtilities.dp(2))
                     b.setClickable(True)
                     b.setOnClickListener(self._keep_listener(ClickProxy(tip_fn), "render"))
+                    foot.addView(b, LinearLayout.LayoutParams(-2, -2))
                     return b
-                foot.addView(_mini_act("❐", lambda _v, t=entry.get("text", ""): (
-                    self._copy_text(t), self._notify("Скопировано ✓"))), LinearLayout.LayoutParams(-2, -2))
-                foot.addView(_mini_act("↻", lambda _v: self._chat_regenerate()), LinearLayout.LayoutParams(-2, -2))
+                _mini_icon(("msg_copy", "ic_copy"), "Копир.", lambda _v, t=entry.get("text", ""): (
+                    self._copy_text(t), self._notify("Скопировано ✓")))
+                _mini_icon(("msg_retry", "msg_reset"), "Повтор", lambda _v: self._chat_regenerate())
+                def _mini_vote(is_up, tip_fn, active_col):
+                    iv = ImageView(ctx)
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER)
+                    p_ic = AndroidUtilities.dp(5)
+                    iv.setPadding(p_ic, p_ic, p_ic, p_ic)
+                    try:
+                        iv.setImageBitmap(self._vote_icon_bitmap(is_up, active_col))
+                    except Exception:
+                        pass
+                    iv.setClickable(True)
+                    iv.setOnClickListener(self._keep_listener(ClickProxy(tip_fn), "render"))
+                    vlp = LinearLayout.LayoutParams(AndroidUtilities.dp(28), AndroidUtilities.dp(28))
+                    vlp.rightMargin = AndroidUtilities.dp(4)
+                    foot.addView(iv, vlp)
+                    return iv
                 b_up = [None]
                 b_dn = [None]
                 def _vote(val, e=entry):
                     nv = 0 if vote_state["v"] == val else val
                     vote_state["v"] = nv
                     e["vote"] = nv
-                    if b_up[0] is not None:
-                        b_up[0].setTextColor(pal["accent"] if nv == 1 else pal["sub"])
-                    if b_dn[0] is not None:
-                        b_dn[0].setTextColor(as_java_color(0xFFE53935) if nv == -1 else pal["sub"])
+                    try:
+                        if b_up[0] is not None:
+                            b_up[0].setImageBitmap(self._vote_icon_bitmap(True, pal["accent"] if nv == 1 else pal["sub"]))
+                        if b_dn[0] is not None:
+                            b_dn[0].setImageBitmap(self._vote_icon_bitmap(False, as_java_color(0xFFE53935) if nv == -1 else pal["sub"]))
+                    except Exception:
+                        pass
                     self._schedule_vote_learn(e, nv, delay_s=10.0)
                     if nv == 1:
                         self._change_bond(mood=2, affection=1)
@@ -18186,12 +18265,8 @@ class PixelAiPlugin(BasePlugin):
                                      if self._vote_source_allowed(-1) else "Оценка учтена 👎")
                     else:
                         self._notify("Реакция снята — не запоминаю")
-                b_up[0] = _mini_act("👍", lambda _v: _vote(1), tint_sub=(vote_state["v"] != 1))
-                b_dn[0] = _mini_act("👎", lambda _v: _vote(-1), tint_sub=(vote_state["v"] != -1))
-                if vote_state["v"] == -1:
-                    b_dn[0].setTextColor(as_java_color(0xFFE53935))
-                foot.addView(b_up[0], LinearLayout.LayoutParams(-2, -2))
-                foot.addView(b_dn[0], LinearLayout.LayoutParams(-2, -2))
+                b_up[0] = _mini_vote(True, lambda _v: _vote(1), pal["accent"] if vote_state["v"] == 1 else pal["sub"])
+                b_dn[0] = _mini_vote(False, lambda _v: _vote(-1), as_java_color(0xFFE53935) if vote_state["v"] == -1 else pal["sub"])
             time_col = pal.get("bubble_out_time", as_java_color(0xCCFFFFFF)) if owner else pal.get("bubble_in_time", pal["sub"])
             t_txt = self._fmt_rel_time(entry.get("t", 0)) if (not owner and role == "bot") else time.strftime("%H:%M", time.localtime(entry.get("t", 0)))
             stamp = self._text_block(ctx, t_txt + ("  файл" if entry.get("code") else ""), time_col, 11.0)
@@ -18201,11 +18276,11 @@ class PixelAiPlugin(BasePlugin):
             bubble.addView(foot, flp)
         bubble.setOnLongClickListener(self._keep_listener(
             LongClickProxy(lambda v, e=entry: self._chat_message_menu(e)), "render"))
-        lp = LinearLayout.LayoutParams(-2, -2)
+        lp = LinearLayout.LayoutParams(-1 if is_full_bot else -2, -2)
         lp.gravity = Gravity.RIGHT if owner else Gravity.LEFT
         lp.topMargin = AndroidUtilities.dp(5)
-        lp.leftMargin = AndroidUtilities.dp(52 if owner else 6)
-        lp.rightMargin = AndroidUtilities.dp(6 if owner else 52)
+        lp.leftMargin = AndroidUtilities.dp(52 if owner else 8)
+        lp.rightMargin = AndroidUtilities.dp(8 if (owner or is_full_bot) else 44)
         return bubble, lp
 
     def _chat_render(self):
@@ -18387,20 +18462,105 @@ class PixelAiPlugin(BasePlugin):
                               "В режиме «План» агент сначала составляет видимый план с кнопкой «Выполнить».")
 
     def _chat_proceed_plan(self, title="План реализации"):
-        """Нажатие синей кнопки «Выполнить» на карточке плана: переключает профиль в Код и запускает выполнение."""
+        """Нажатие синей кнопки «Выполнить» на карточке плана: разрешает запись в песочнице на этот прогон,
+        переключает профиль в Код и запускает полное пошаговое выполнение."""
         if self._ai_busy:
             self._notify("Агент уже работает — дождись завершения")
             return
+        self._plan_exec_until = time.monotonic() + 300.0
         if self._task_profile() == 1:
             self._on_cfg_change("ai_task_profile", 2)
             self._chat_chips_refresh()
         self._chat_send(
-            "Выполняй составленный план «%s» шаг за шагом, обновляй статусы шагов в todo (in_progress → done) и отчитайся по итогу." % str(title),
+            "Выполни план «%s» полностью от первого до последнего шага: реально создай/измени нужные файлы "
+            "(write_file / edit_file), отмечай каждый завершённый шаг в todo как done и в конце дай чёткий итог." % str(title),
             shown="▶ Выполнить: %s" % str(title),
         )
 
-    def _build_steps_card(self, ctx, plan, tools, elapsed, pal, expanded=True):
-        """Сворачиваемая карточка прогресса и шагов в стиле Antigravity («Работал 7 с ⌄  ◔ 1/4 шагов»)."""
+    @staticmethod
+    def _chevron_bitmap(opened, color):
+        """Чёткий антиалиасный 12dp-шеврон (вниз / вправо) — без системных глифов и tofu-квадратиков."""
+        sz = max(20, int(AndroidUtilities.dp(12)))
+        bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        cv = Canvas(bmp)
+        p = Paint(1)
+        p.setStyle(Paint.Style.STROKE)
+        p.setStrokeWidth(max(1.5, float(sz) * 0.11))
+        try:
+            p.setStrokeCap(Paint.Cap.ROUND)
+            p.setStrokeJoin(Paint.Join.ROUND)
+        except Exception:
+            pass
+        p.setColor(jint(color))
+        if opened:
+            cv.drawLine(sz * 0.22, sz * 0.36, sz * 0.50, sz * 0.66, p)
+            cv.drawLine(sz * 0.50, sz * 0.66, sz * 0.78, sz * 0.36, p)
+        else:
+            cv.drawLine(sz * 0.36, sz * 0.22, sz * 0.66, sz * 0.50, p)
+            cv.drawLine(sz * 0.66, sz * 0.50, sz * 0.36, sz * 0.78, p)
+        return bmp
+
+    @staticmethod
+    def _step_badge_bitmap(status, color, rim):
+        """Чёткий антиалиасный 18dp-значок статуса шага (круг с галочкой / активные полоски / пустой круг — 0 tofu)."""
+        sz = max(24, int(AndroidUtilities.dp(18)))
+        bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        cv = Canvas(bmp)
+        p = Paint(1)
+        p.setStyle(Paint.Style.STROKE)
+        sw = max(1.6, float(sz) * 0.085)
+        p.setStrokeWidth(sw)
+        try:
+            p.setStrokeCap(Paint.Cap.ROUND)
+            p.setStrokeJoin(Paint.Join.ROUND)
+        except Exception:
+            pass
+        cx, cy = sz * 0.5, sz * 0.5
+        r = sz * 0.42
+        if status == "done":
+            p.setColor(jint(color))
+            cv.drawCircle(cx, cy, r, p)
+            cv.drawLine(sz * 0.30, sz * 0.52, sz * 0.44, sz * 0.66, p)
+            cv.drawLine(sz * 0.44, sz * 0.66, sz * 0.72, sz * 0.36, p)
+        elif status == "in_progress":
+            p.setColor(jint(color))
+            cv.drawCircle(cx, cy, r, p)
+            cv.drawLine(sz * 0.40, sz * 0.35, sz * 0.40, sz * 0.65, p)
+            cv.drawLine(sz * 0.60, sz * 0.35, sz * 0.60, sz * 0.65, p)
+        else:
+            p.setColor(jint(rim))
+            cv.drawCircle(cx, cy, r, p)
+        return bmp
+
+    @staticmethod
+    def _vote_icon_bitmap(up, color):
+        """Минималистичная монохромная контурная иконка 👍 / 👎 (в стиле панели действий под ответом)."""
+        sz = max(28, int(AndroidUtilities.dp(18)))
+        bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        cv = Canvas(bmp)
+        p = Paint(1)
+        p.setStyle(Paint.Style.STROKE)
+        p.setStrokeWidth(max(1.5, float(sz) * 0.085))
+        try:
+            p.setStrokeCap(Paint.Cap.ROUND)
+            p.setStrokeJoin(Paint.Join.ROUND)
+        except Exception:
+            pass
+        p.setColor(jint(color))
+        fy = (lambda v: sz * v) if up else (lambda v: sz * (1.0 - v))
+        # Манжета слева + контур ладони с большим пальцем
+        y_top, y_bot = (fy(0.46), fy(0.84)) if up else (fy(0.84), fy(0.46))
+        cv.drawRect(sz * 0.14, y_top, sz * 0.31, y_bot, p)
+        cv.drawLine(sz * 0.31, fy(0.48), sz * 0.48, fy(0.20), p)
+        cv.drawLine(sz * 0.48, fy(0.20), sz * 0.57, fy(0.24), p)
+        cv.drawLine(sz * 0.57, fy(0.24), sz * 0.54, fy(0.44), p)
+        cv.drawLine(sz * 0.54, fy(0.44), sz * 0.82, fy(0.44), p)
+        cv.drawLine(sz * 0.82, fy(0.44), sz * 0.76, fy(0.82), p)
+        cv.drawLine(sz * 0.76, fy(0.82), sz * 0.31, fy(0.82), p)
+        return bmp
+
+    def _build_steps_card(self, ctx, plan, tools, elapsed, pal, expanded=True, max_w=None):
+        """Сворачиваемая карточка прогресса и шагов в стиле Antigravity («Работал 7 с ⌄ • 1/4 шагов»)."""
         wrap = LinearLayout(ctx)
         wrap.setOrientation(LinearLayout.VERTICAL)
         plan = list(plan or [])
@@ -18409,11 +18569,33 @@ class PixelAiPlugin(BasePlugin):
         total_n = len(plan)
         st = {"open": bool(expanded)}
 
-        hdr = TextView(ctx)
-        self._typo(hdr, "row_sub", pal["fd"])
-        hdr.setTextColor(pal["sub"])
-        hdr.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(4), AndroidUtilities.dp(5))
-        hdr.setClickable(True)
+        hdr_row = LinearLayout(ctx)
+        hdr_row.setOrientation(LinearLayout.HORIZONTAL)
+        hdr_row.setGravity(Gravity.CENTER_VERTICAL)
+        hdr_row.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(4), AndroidUtilities.dp(6))
+        hdr_row.setClickable(True)
+
+        hdr_left = TextView(ctx)
+        self._typo(hdr_left, "row_sub", pal["fd"])
+        hdr_left.setTextColor(pal["sub"])
+        hdr_left.setText(("Работал %s" % self._fmt_elapsed(elapsed)) if elapsed > 0 else "Шаги")
+        hdr_row.addView(hdr_left, LinearLayout.LayoutParams(-2, -2))
+
+        chev_iv = ImageView(ctx)
+        chev_iv.setScaleType(ImageView.ScaleType.FIT_CENTER)
+        clp = LinearLayout.LayoutParams(AndroidUtilities.dp(12), AndroidUtilities.dp(12))
+        clp.leftMargin = AndroidUtilities.dp(4)
+        clp.rightMargin = AndroidUtilities.dp(8)
+        hdr_row.addView(chev_iv, clp)
+
+        hdr_right = TextView(ctx)
+        self._typo(hdr_right, "row_sub", pal["fd"])
+        hdr_right.setTextColor(pal["sub"])
+        if total_n > 0:
+            hdr_right.setText("•  %d/%d шагов" % (done_n, total_n))
+        else:
+            hdr_right.setText("•  %d инстр." % len(tools))
+        hdr_row.addView(hdr_right, LinearLayout.LayoutParams(-2, -2))
 
         body_card = LinearLayout(ctx)
         body_card.setOrientation(LinearLayout.VERTICAL)
@@ -18423,19 +18605,37 @@ class PixelAiPlugin(BasePlugin):
 
         for idx_s, it in enumerate(plan):
             status = it.get("status", "pending")
-            sym = "✓" if status == "done" else ("⏸" if status == "in_progress" else "○")
+            row = LinearLayout(ctx)
+            row.setOrientation(LinearLayout.HORIZONTAL)
+            row.setGravity(Gravity.CENTER_VERTICAL)
+
+            dot_iv = ImageView(ctx)
+            dot_iv.setScaleType(ImageView.ScaleType.FIT_CENTER)
+            col_dot = pal["accent"] if status == "in_progress" else pal["sub"]
+            try:
+                dot_iv.setImageBitmap(self._step_badge_bitmap(status, col_dot, pal["rim"]))
+            except Exception:
+                pass
+            dlp = LinearLayout.LayoutParams(AndroidUtilities.dp(18), AndroidUtilities.dp(18))
+            dlp.rightMargin = AndroidUtilities.dp(10)
+            row.addView(dot_iv, dlp)
+
             row_tv = TextView(ctx)
-            row_tv.setText("%s   %s" % (sym, str(it.get("step", ""))))
-            row_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.0 + pal["fd"])
+            row_tv.setText(str(it.get("step", "")))
+            row_tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5 + pal["fd"])
             row_tv.setTextColor(pal["sub"] if status == "done" else pal["text"])
             try:
                 row_tv.setTypeface(self._font("medium" if status == "in_progress" else "regular"))
             except Exception:
                 pass
+            if max_w:
+                row_tv.setMaxWidth(max(AndroidUtilities.dp(110), int(max_w) - AndroidUtilities.dp(54)))
+            row.addView(row_tv, LinearLayout.LayoutParams(0, -2, 1.0))
+
             rlp = LinearLayout.LayoutParams(-1, -2)
             if idx_s > 0:
-                rlp.topMargin = AndroidUtilities.dp(6)
-            body_card.addView(row_tv, rlp)
+                rlp.topMargin = AndroidUtilities.dp(7)
+            body_card.addView(row, rlp)
 
         if tools:
             t_tv = TextView(ctx)
@@ -18448,44 +18648,55 @@ class PixelAiPlugin(BasePlugin):
             body_card.addView(t_tv, tlp)
 
         def _sync():
-            arrow = "⌄" if st["open"] else "›"
-            t_part = ("Работал %s %s" % (self._fmt_elapsed(elapsed), arrow)) if elapsed > 0 else ("Шаги %s" % arrow)
-            if total_n > 0:
-                ico = "✓" if done_n >= total_n else "◔"
-                hdr.setText("%s   %s  %d/%d шагов" % (t_part, ico, done_n, total_n))
-            else:
-                hdr.setText("%s   ⚙  %d инстр." % (t_part, len(tools)))
+            try:
+                chev_iv.setImageBitmap(self._chevron_bitmap(st["open"], pal["sub"]))
+            except Exception:
+                pass
             body_card.setVisibility(View.VISIBLE if st["open"] else View.GONE)
 
         def _toggle(_v=None):
             st["open"] = not st["open"]
             _sync()
 
-        hdr.setOnClickListener(self._keep_listener(ClickProxy(_toggle), "render"))
+        hdr_row.setOnClickListener(self._keep_listener(ClickProxy(_toggle), "render"))
         _sync()
-        wrap.addView(hdr, LinearLayout.LayoutParams(-1, -2))
+        wrap.addView(hdr_row, LinearLayout.LayoutParams(-1, -2))
         wrap.addView(body_card, LinearLayout.LayoutParams(-1, -2))
         return wrap
 
-    def _build_plan_proceed_card(self, ctx, plan, title, pal):
-        """Карточка «План реализации» с синей кнопкой «Выполнить» (в стиле Antigravity Proceed)."""
+    def _build_plan_proceed_card(self, ctx, plan, title, pal, max_w=None):
+        """Карточка «План реализации» с нативной иконкой файла и синей кнопкой «Выполнить» (Antigravity Proceed)."""
         card = LinearLayout(ctx)
         card.setOrientation(LinearLayout.VERTICAL)
         card.setBackground(self._round_bg(pal["card"], 14, pal["rim"]))
         card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12),
                         AndroidUtilities.dp(14), AndroidUtilities.dp(12))
 
+        hrow = LinearLayout(ctx)
+        hrow.setOrientation(LinearLayout.HORIZONTAL)
+        hrow.setGravity(Gravity.CENTER_VERTICAL)
+        f_dr = self._tg_drawable(ctx, ("msg_view_file", "msg_list"), pal["text"]) if ctx is not None else None
+        if f_dr is not None:
+            fiv = ImageView(ctx)
+            fiv.setImageDrawable(f_dr)
+            fiv.setScaleType(ImageView.ScaleType.FIT_CENTER)
+            flp_i = LinearLayout.LayoutParams(AndroidUtilities.dp(18), AndroidUtilities.dp(18))
+            flp_i.rightMargin = AndroidUtilities.dp(8)
+            hrow.addView(fiv, flp_i)
         t_tv = TextView(ctx)
-        t_tv.setText("📄  %s" % str(title or "План реализации"))
+        t_tv.setText(str(title or "План реализации"))
         self._typo(t_tv, "row_title", pal["fd"])
         t_tv.setTextColor(pal["text"])
-        card.addView(t_tv, LinearLayout.LayoutParams(-1, -2))
+        hrow.addView(t_tv, LinearLayout.LayoutParams(0, -2, 1.0))
+        card.addView(hrow, LinearLayout.LayoutParams(-1, -2))
 
         done_n = sum(1 for it in plan if it.get("status") == "done")
         sub_tv = TextView(ctx)
-        sub_tv.setText("Шагов: %d (выполнено %d) • нажми «Выполнить» для запуска" % (len(plan), done_n))
+        sub_tv.setText("Шагов: %d (выполнено %d) • нажми «Выполнить» для старта" % (len(plan), done_n))
         self._typo(sub_tv, "row_sub", pal["fd"])
         sub_tv.setTextColor(pal["sub"])
+        if max_w:
+            sub_tv.setMaxWidth(max(AndroidUtilities.dp(120), int(max_w) - AndroidUtilities.dp(28)))
         slp = LinearLayout.LayoutParams(-1, -2)
         slp.topMargin = AndroidUtilities.dp(4)
         card.addView(sub_tv, slp)
@@ -18496,8 +18707,8 @@ class PixelAiPlugin(BasePlugin):
         btn.setTextColor(as_java_color(0xFFFFFFFF))
         btn.setGravity(Gravity.CENTER)
         btn.setBackground(self._round_bg(pal["accent"], 18))
-        btn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8),
-                       AndroidUtilities.dp(18), AndroidUtilities.dp(8))
+        btn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(9),
+                       AndroidUtilities.dp(18), AndroidUtilities.dp(9))
         btn.setClickable(True)
         btn.setOnClickListener(self._keep_listener(
             ClickProxy(lambda _v, tt=title: (self._anim_tap_bounce(_v), self._chat_proceed_plan(tt))), "render"))
@@ -18608,18 +18819,20 @@ class PixelAiPlugin(BasePlugin):
         tv.setVisibility(View.VISIBLE)
         tv.setBackground(self._round_bg(pal["card"], 14, pal["rim"]))
         tv.setTextColor(pal["text"])
+        tv.setMaxLines(7)
+        tv.setEllipsize(TextUtils.TruncateAt.END)
         opened = bool(getattr(self, "_work_trace_open", False)) or bool(plan)
-        arrow = "⌄" if opened else "›"
+        arrow = "↓" if opened else "›"
         started = float(getattr(self, "_work_started_at", 0.0) or 0.0)
         el_s = max(1, int(time.monotonic() - started)) if started > 0 else 1
         if plan:
             done_n = sum(1 for it in plan if it.get("status") == "done")
-            head = "Работаю %s %s   ◔ %d/%d шагов" % (self._fmt_elapsed(el_s), arrow, done_n, len(plan))
+            head = "Работаю %s %s  •  %d/%d шагов" % (self._fmt_elapsed(el_s), arrow, done_n, len(plan))
             if opened:
                 lines = [head]
-                for it in plan:
+                for it in plan[:5]:
                     st = it.get("status", "pending")
-                    sym = "✓" if st == "done" else ("⏸" if st == "in_progress" else "○")
+                    sym = "+" if st == "done" else (">" if st == "in_progress" else "-")
                     lines.append("%s  %s" % (sym, it.get("step", "")))
                 if steps:
                     lines.append("· " + steps[-1])
@@ -18627,9 +18840,9 @@ class PixelAiPlugin(BasePlugin):
             else:
                 tv.setText(head)
         else:
-            head = "Работаю %s %s   ⚙ %d %s" % (self._fmt_elapsed(el_s), arrow, len(steps), "шаг." if steps else "думаю")
+            head = "Работаю %s %s  •  %d %s" % (self._fmt_elapsed(el_s), arrow, len(steps), "шаг." if steps else "думаю")
             if opened:
-                detail = "\n".join("· " + s for s in steps) if steps else "· Анализирую задачу и подбираю инструменты…"
+                detail = "\n".join("· " + s for s in steps[-5:]) if steps else "· Анализирую задачу и подбираю инструменты…"
                 tv.setText(head + "\n" + detail)
             else:
                 last = (" · " + steps[-1][:38]) if steps else ""

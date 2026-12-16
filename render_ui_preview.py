@@ -145,9 +145,21 @@ class MockBitmap:
 
 
 class MockPaint:
+    ANTI_ALIAS_FLAG = 1
+
     class Style:
         FILL = 0
         STROKE = 1
+
+    class Cap:
+        BUTT = 0
+        ROUND = 1
+        SQUARE = 2
+
+    class Join:
+        MITER = 0
+        ROUND = 1
+        BEVEL = 2
 
     def __init__(self, flags=0):
         self.color = 0xFFFFFFFF
@@ -164,6 +176,12 @@ class MockPaint:
 
     def setStrokeWidth(self, w):
         self.stroke_width = float(w)
+
+    def setStrokeCap(self, c):
+        pass
+
+    def setStrokeJoin(self, j):
+        pass
 
     def setAntiAlias(self, on):
         pass
@@ -185,7 +203,7 @@ class MockCanvas:
             return
         rgba = argb_to_rgba(paint.color)
         if paint.style == MockPaint.Style.STROKE:
-            self.draw.rectangle([float(l), float(t), float(r) - 1, float(b) - 1], outline=rgba, width=max(1, int(paint.stroke_width)))
+            self.draw.rectangle([float(l), float(t), float(r) - 1, float(b) - 1], outline=rgba, width=max(1, int(round(paint.stroke_width))))
         else:
             self.draw.rectangle([float(l), float(t), float(r) - 1, float(b) - 1], fill=rgba)
 
@@ -195,7 +213,7 @@ class MockCanvas:
         rgba = argb_to_rgba(paint.color)
         box = [float(rf.left), float(rf.top), float(rf.right) - 1, float(rf.bottom) - 1]
         if paint.style == MockPaint.Style.STROKE:
-            self.draw.rounded_rectangle(box, radius=max(1, int(rx)), outline=rgba, width=max(1, int(paint.stroke_width)))
+            self.draw.rounded_rectangle(box, radius=max(1, int(rx)), outline=rgba, width=max(1, int(round(paint.stroke_width))))
         else:
             self.draw.rounded_rectangle(box, radius=max(1, int(rx)), fill=rgba)
 
@@ -203,13 +221,17 @@ class MockCanvas:
         if self.draw is None:
             return
         rgba = argb_to_rgba(paint.color)
-        self.draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=rgba)
+        box = [float(cx - rad), float(cy - rad), float(cx + rad), float(cy + rad)]
+        if paint.style == MockPaint.Style.STROKE:
+            self.draw.ellipse(box, outline=rgba, width=max(1, int(round(paint.stroke_width))))
+        else:
+            self.draw.ellipse(box, fill=rgba)
 
     def drawLine(self, x0, y0, x1, y1, paint):
         if self.draw is None:
             return
         rgba = argb_to_rgba(paint.color)
-        self.draw.line([(float(x0), float(y0)), (float(x1), float(y1))], fill=rgba, width=max(1, int(paint.stroke_width)))
+        self.draw.line([(float(x0), float(y0)), (float(x1), float(y1))], fill=rgba, width=max(1, int(round(paint.stroke_width))))
 
     def drawColor(self, col, mode=None):
         if self.bmp is not None:
@@ -1132,6 +1154,13 @@ def _draw_tg_icon(draw, name, box, rgba):
         # 3 crisp sound waves on right
         for dy in (-0.34, 0.0, 0.34):
             draw.line([(cx + s * 0.48, cy + dy * s * 0.7), (cx + s * 0.80, cy + dy * s)], fill=rgba, width=max(2, w))
+    elif "copy" in n:
+        draw.rounded_rectangle([cx - s * 0.25, cy - s * 0.68, cx + s * 0.65, cy + s * 0.35], radius=3, outline=rgba, width=w)
+        draw.line([(cx - s * 0.58, cy - s * 0.32), (cx - s * 0.58, cy + s * 0.68), (cx + s * 0.30, cy + s * 0.68)], fill=rgba, width=w)
+    elif "view_file" in n or "file" in n:
+        draw.rounded_rectangle([cx - s * 0.58, cy - s * 0.72, cx + s * 0.58, cy + s * 0.72], radius=3, outline=rgba, width=w)
+        for dy in (-0.22, 0.08, 0.38):
+            draw.line([(cx - s * 0.30, cy + dy * s), (cx + s * 0.30, cy + dy * s)], fill=rgba, width=max(1, w - 1))
     elif "pip" in n or "customize" in n or "openin" in n:
         r = s * 0.72
         draw.rounded_rectangle([cx - r, cy - r * 0.72, cx + r, cy + r * 0.72], radius=3, outline=rgba, width=w)
@@ -1671,6 +1700,34 @@ def main():
             ]
             p._build_photo_picker("recent")
         capture("11_photo_picker", "Photo Picker", _cap_photo_picker)
+        def _cap_plan_steps():
+            saved_log = list(p._chat_log)
+            p._chat_log = [
+                {"role": "user", "text": "Сделай систему уведомлений для моего проекта", "t": 1700000000},
+                {
+                    "role": "bot",
+                    "text": "Готово! Я составил пошаговый план (`notifications/plan.md`) и список шагов выполнения.",
+                    "t": 1700000055,
+                    "elapsed": 7,
+                    "tools": ["web_search(notifications)", "todo(4)"],
+                    "plan_title": "План реализации",
+                    "plan_proceed": True,
+                    "plan": [
+                        {"step": "Изучить требования к системе уведомлений", "status": "done"},
+                        {"step": "Создать интерфейсы каналов доставки", "status": "in_progress"},
+                        {"step": "Настроить очередь повторных попыток", "status": "pending"},
+                        {"step": "Провести тестирование и проверку API", "status": "pending"},
+                    ],
+                },
+            ]
+            p._chats = [{"id": 1, "title": "Чат 1", "t": 1700000060, "log": p._chat_log}]
+            p._cfg["ai_task_profile"] = 1
+            p._build_chat_rich(act, True)
+            p._chat_title()
+            p._chat_render()
+            p._chat_log = saved_log
+        capture("12_chat_plan_steps", "Antigravity Plan & Steps", _cap_plan_steps)
+        capture("13_settings_search", "Settings Search", lambda: p._build_settings_search(""))
 
         # Build combined contact sheet (4x2)
         if screens:

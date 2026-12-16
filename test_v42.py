@@ -1461,7 +1461,62 @@ def test_runtime():
         assert len(sensor_started) == 1 and p_lo._is_low_end() is False
         p_lo._state = "walk"
         assert p_lo._next_delay() == 16
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, Low-End Device Mode, Photo Picker+Google Photos, 3 accessories+custom, AI Skills & unified perms verified")
+        # 33o. 3+1 Optimization Levels (L1 normal, L2 balanced, L3 max, L4 custom) + RAM flush + Workspace quota
+        p_opt = make_instance(ns, tmpdir)
+        p_opt._pet = FakePetView()
+        p_opt._pet.setScaleX = lambda v: None
+        p_opt._pet.setScaleY = lambda v: None
+        p_opt._decor = FakeDecor()
+        p_opt._running = True
+        p_opt._paused = False
+        p_opt._incognito_hidden = False
+        # Level 1 (Normal): 60fps, full blur, shadows, 48 sprite cache, 60 chat bubbles
+        p_opt._cfg["opt_level"] = 0
+        p_opt._cfg["low_end_mode"] = False
+        p_opt._opt_prof_cache = None
+        pr1 = p_opt._opt_profile()
+        assert pr1["active_ms"] == 16 and pr1["blur_cap"] == 100 and pr1["shadows"] is True and pr1["sprite_cache"] == 48 and pr1["chat_tail"] == 60
+        # Level 2 (Balanced): 30fps, softer blur cap 60%, no shadows, 24 sprite cache, 40 chat bubbles, sensor/tools intact
+        p_opt._cfg["opt_level"] = 1
+        p_opt._opt_prof_cache = None
+        pr2 = p_opt._opt_profile()
+        assert pr2["active_ms"] == 33 and pr2["blur"] is True and pr2["blur_cap"] == 60 and pr2["shadows"] is False and pr2["sensor"] is True and pr2["sprite_cache"] == 24
+        # Level 3 (Max): 18fps, no blur/anims/particles/sensor/surfaces, 12 sprite cache
+        p_opt._cfg["opt_level"] = 2
+        p_opt._opt_prof_cache = None
+        pr3 = p_opt._opt_profile()
+        assert pr3["active_ms"] == 55 and pr3["blur"] is False and pr3["anims"] is False and pr3["particles"] is False and pr3["sensor"] is False and pr3["sprite_cache"] == 12
+        # Level 4 (Custom): user toggles individual effects
+        p_opt._cfg["opt_level"] = 3
+        p_opt._cfg["opt_fps"] = 1
+        p_opt._cfg["opt_blur"] = False
+        p_opt._cfg["opt_anims"] = True
+        p_opt._cfg["opt_particles"] = False
+        p_opt._cfg["opt_sensor"] = True
+        p_opt._cfg["opt_sprite_cache"] = 18
+        p_opt._cfg["opt_chat_render"] = 25
+        p_opt._opt_prof_cache = None
+        pr4 = p_opt._opt_profile()
+        assert pr4["active_ms"] == 33 and pr4["blur"] is False and pr4["anims"] is True and pr4["particles"] is False and pr4["sensor"] is True and pr4["sprite_cache"] == 18 and pr4["chat_tail"] == 25
+        # Optimization settings page & RAM cache flush
+        assert len(p_opt._page_optimization()) >= 14
+        p_opt._frames = {("x", i): object() for i in range(10)}
+        p_opt._ai_cache = {"a": "b"}
+        p_opt._flush_ram_now()
+        assert len(p_opt._frames) == 0 and len(p_opt._ai_cache) == 0
+        # Agent workspace folder size limit (agent_dir_max_mb)
+        assert "agent_dir_max_mb" in ns["NUM_SETTINGS"] and "agent_dir_max_mb" in ns["SANDBOX_CFG_KEYS"]
+        sb_dir = os.path.join(tmpdir, "sb_quota_test")
+        os.makedirs(sb_dir, exist_ok=True)
+        p_opt._code_dir = lambda: sb_dir
+        p_opt._sandbox_limit_bytes = lambda: 500  # 500 bytes test quota
+        ok_w = p_opt._tool_write_file({"name": "small.txt", "content": "a" * 200})
+        assert "ок" in ok_w, ok_w
+        assert p_opt._sandbox_usage_bytes() == 200
+        fail_w = p_opt._tool_write_file({"name": "big.txt", "content": "b" * 400})
+        assert "лимит папки агента" in fail_w, fail_w
+        assert not os.path.exists(os.path.join(sb_dir, "big.txt"))
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Photo Picker+Google Photos, Unlimited Accessories+Layers, AI Skills & unified perms verified")
 
 
 if __name__ == "__main__":

@@ -1740,7 +1740,104 @@ def test_runtime():
         p_mod._gallery_hooked = True
         p_mod.on_plugin_unload()
         assert p_mod._unloaded is True and p_mod._ai_cur is None and p_mod._gallery_hooked is False
-        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution + Public Downloads Export + Moderation Audit verified")
+        # 33v. Moderation review round-2 fixes:
+        #   (1) _ai_continue runs send_file / get_time_location / file tools on background thread PxTool (no UI ANR)
+        p_m2 = make_instance(ns, tmpdir)
+        p_m2._reload_cfg()
+        for bg_tool in ("send_file", "get_time_location", "write_file", "edit_file", "read_file", "run_digest", "todo", "web_search"):
+            assert p_m2._needs_bg_thread(("c1", {"do": bg_tool})) is True, bg_tool
+        for ui_tool in ("set", "insert_text", "ask_user", "get_settings"):
+            assert p_m2._needs_bg_thread(("c1", {"do": ui_tool})) is False, ui_tool
+        assert p_m2._needs_bg_thread(("c1", "string ack")) is False
+        thread_seen = []
+        done_bg = threading.Event()
+        p_m2._run_tool = lambda act, ts: (thread_seen.append((act.get("do"), threading.current_thread().name)), "ok")[1]
+        p_m2._ai_after_tools = lambda req, plain, pairs, native: done_bg.set()
+        orig_ui_runner = ns.get("run_on_ui_thread")
+        ns["run_on_ui_thread"] = lambda fn, delay=0: fn()
+        try:
+            p_m2._ai_continue({"depth": 0, "tool_set": {"file", "agent"}, "chain": []}, "", [("c1", {"do": "send_file", "name": "a.txt"}), ("c2", {"do": "get_time_location"})], [], True)
+            assert done_bg.wait(timeout=3.0), "_ai_continue background worker timed out!"
+        finally:
+            ns["run_on_ui_thread"] = orig_ui_runner
+        assert thread_seen == [("send_file", "PxTool"), ("get_time_location", "PxTool")], thread_seen
+        #   (2) _poll_presence uses UserConfig.selectedAccount instead of hardcoded 0
+        mc_accs = []
+        orig_mc = ns["MessagesController"]
+        orig_uc = ns["UserConfig"]
+        try:
+            ns["UserConfig"] = type("UC", (), {"selectedAccount": 2})
+            ns["MessagesController"] = type("MC", (), {
+                "getInstance": staticmethod(lambda acc: (mc_accs.append(acc), type("Inst", (), {"getUser": lambda self, uid: None})())[1])
+            })
+            p_m2._cfg["perm_online_status"] = True
+            p_m2._chat_dialog = 777
+            p_m2._presence_check = 0.0
+            p_m2._poll_presence(999999.0)
+            assert mc_accs == [2], f"Expected selectedAccount=2, got {mc_accs}"
+        finally:
+            ns["MessagesController"] = orig_mc
+            ns["UserConfig"] = orig_uc
+        #   (3) _jcls caches jclass lookups (zero repeated JNI/GC churn)
+        jc_calls = []
+        orig_jc = ns["jclass"]
+        ns["_JCLASS_CACHE"].clear()
+        ns["jclass"] = lambda nm: (jc_calls.append(nm), type("MockJ", (), {"CLAMP": 1})())[1]
+        try:
+            c1 = ns["_jcls"]("android.graphics.RenderEffect")
+            c2 = ns["_jcls"]("android.graphics.RenderEffect")
+            assert c1 is c2 and jc_calls == ["android.graphics.RenderEffect"], jc_calls
+        finally:
+            ns["jclass"] = orig_jc
+            ns["_JCLASS_CACHE"].clear()
+        #   (4) _download_image_bytes enforces HTTPS-only + blocks private IPs & http:// redirects
+        assert p_m2._download_image_bytes("http://example.com/cat.jpg") is None
+        assert p_m2._download_image_bytes("https://127.0.0.1/cat.jpg") is None
+        redir_blocked = False
+        try:
+            ns["_SafeHttpsRedirect"]().redirect_request(None, None, 302, "Found", {}, "http://example.com/cat.jpg")
+        except Exception:
+            redir_blocked = True
+        assert redir_blocked is True, "_SafeHttpsRedirect must reject http:// redirects!"
+        #   (5) LocaleController EN localization + explicit __min_version__ == 13.1.1
+        assert ns["__min_version__"] == "13.1.1"
+        orig_lc = ns.get("LocaleController")
+        try:
+            ns["LocaleController"] = type("LC", (), {
+                "getInstance": staticmethod(lambda: type("LCI", (), {
+                    "getCurrentLocaleInfo": lambda self: type("Info", (), {"shortName": "en"})()
+                })())
+            })
+            assert ns["_is_en"]() is True
+            assert ns["_tr"]("Поиск по настройкам") == "Search Settings"
+            assert ns["_tr"]("План реализации") == "Implementation Plan"
+            assert ns["_tr"]("Выполнить") == "Proceed"
+            orig_ui_cls = {k: ns[k] for k in ("Text", "Header", "Divider", "Switch", "Selector", "Input")}
+            class _RecItem:
+                def __init__(self, **kw):
+                    for k, v in kw.items():
+                        setattr(self, k, v)
+            for k in orig_ui_cls:
+                ns[k] = _RecItem
+            try:
+                en_items = p_m2.create_settings()
+                en_texts = [getattr(it, "text", "") for it in en_items]
+                assert "Search Settings" in en_texts and "Model & Provider" in en_texts and "AI & Agent Permissions" in en_texts, en_texts[:12]
+                sub_fn = next(getattr(it, "create_sub_fragment", None) for it in en_items if getattr(it, "text", "") == "Optimization & Memory")
+                sub_en = [getattr(it, "text", "") for it in sub_fn()]
+                assert "Optimization Level" in sub_en and "Agent Folder & RAM" in sub_en, sub_en
+            finally:
+                ns.update(orig_ui_cls)
+            ns["LocaleController"] = type("LC", (), {
+                "getInstance": staticmethod(lambda: type("LCI", (), {
+                    "getCurrentLocaleInfo": lambda self: type("Info", (), {"shortName": "ru"})()
+                })())
+            })
+            assert ns["_is_en"]() is False
+            assert ns["_tr"]("Поиск по настройкам") == "Поиск по настройкам"
+        finally:
+            ns["LocaleController"] = orig_lc
+        print("[PASS] Zero-freeze batching, Telegram 2026 UI+animations, GPU Blur+Opacity %, 3+1 Optimization Levels + Workspace Quota, Privacy Gates + Live Settings Search, Sandbox Projects + glob + Antigravity Plan/Steps/Proceed UI + 10s Vote Learning & Memory Tab + Multi-Step Plan Execution + Public Downloads Export + Moderation Round-2 Fixes (BG Tools, selectedAccount, jclass cache, HTTPS-only, LocaleController EN) verified")
 
 
 if __name__ == "__main__":

@@ -55,6 +55,10 @@ from org.telegram.messenger import (
     AndroidUtilities, MediaController, MessagesController,
     NotificationCenter, UserConfig, UserObject,
 )
+try:
+    from org.telegram.messenger import LocaleController
+except Exception:
+    LocaleController = None
 from org.telegram.ui import ChatActivity, LaunchActivity
 from org.telegram.ui.ActionBar import Theme
 
@@ -1042,6 +1046,369 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError("редирект на закрытый адрес запрещён")
         return urllib.request.HTTPRedirectHandler.redirect_request(
             self, req, fp, code, msg, headers, newurl)
+
+
+class _SafeHttpsRedirect(urllib.request.HTTPRedirectHandler):
+    """Редирект для загрузки картинок: строго https:// и только публичный хост."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urlparse(str(newurl or ""))
+        if parsed.scheme.lower() != "https" or not host_is_public(parsed.hostname or ""):
+            raise urllib.error.URLError("редирект на небезопасный или не-HTTPS адрес запрещён")
+        return urllib.request.HTTPRedirectHandler.redirect_request(
+            self, req, fp, code, msg, headers, newurl)
+
+
+_JCLASS_CACHE = {}
+
+
+def _jcls(name):
+    """Кэшированный поиск Java-класса без повторных JNI-вызовов и лишней нагрузки на GC."""
+    cls = _JCLASS_CACHE.get(name)
+    if cls is None:
+        cls = jclass(name)
+        _JCLASS_CACHE[name] = cls
+    return cls
+
+
+def _client_lang():
+    """Возвращает код языка интерфейса Telegram через LocaleController (например 'ru', 'en')."""
+    try:
+        if LocaleController is not None:
+            lc = LocaleController.getInstance()
+            if lc is not None:
+                info = lc.getCurrentLocaleInfo() if hasattr(lc, "getCurrentLocaleInfo") else None
+                raw = ""
+                if info is not None:
+                    raw = getattr(info, "shortName", None) or (
+                        info.getLangCode() if hasattr(info, "getLangCode") else "") or ""
+                if not raw and hasattr(lc, "getCurrentLocale"):
+                    loc = lc.getCurrentLocale()
+                    if loc is not None and hasattr(loc, "getLanguage"):
+                        raw = loc.getLanguage() or ""
+                code = str(raw).strip().lower()
+                if code and not code.startswith("<"):
+                    return code.split("_")[0].split("-")[0]
+    except Exception:
+        pass
+    return "ru"
+
+
+def _is_en():
+    """True, если в Telegram выбран английский (или любой не-RU/UK/BE/KK) язык интерфейса."""
+    lang = _client_lang()
+    return bool(lang) and lang not in ("ru", "uk", "be", "kk")
+
+
+_UI_EN = {
+    # Main settings hub
+    "Поиск по настройкам": "Search Settings",
+    "Найти любой пункт, лимит или эффект": "Find any setting, limit, or effect",
+    "ИИ": "AI",
+    "Модель и провайдер": "Model & Provider",
+    "Локальные модели (бета)": "Local Models (Beta)",
+    "Ollama / llama.cpp прямо на телефоне": "Ollama / llama.cpp on device",
+    "Лимиты и память": "Limits & Memory",
+    "Реакции на сообщения": "Message Reactions",
+    "Инструменты": "Tools",
+    "Разрешения AI и агента": "AI & Agent Permissions",
+    "Скиллы AI (.md / .txt)": "AI Skills (.md / .txt)",
+    "Память и персонализация": "Memory & Personalization",
+    "Агент": "Agent",
+    "Дайджест каналов": "Channel Digest",
+    "Личность": "Personality",
+    "Чат и оформление": "Chat & Appearance",
+    "Открыть чат с питомцем": "Open Pet Chat",
+    "Чат с питомцем": "Chat with Pet",
+    "Вопросы, код, файлы, игры": "Questions, code, files, games",
+    "Стиль и тема UI": "UI Style & Theme",
+    "Галерея для фото AI": "Gallery for AI Photos",
+    "Оптимизация и память": "Optimization & Memory",
+    "Кнопка чата внизу": "Floating Chat Button",
+    "Зажми в чате, чтобы перетащить": "Hold in chat to drag",
+    "Позиция кнопки чата": "Chat Button Position",
+    "Мини-чат по 3 тапам": "Triple-Tap Mini Chat",
+    "Тапни питомца 3 раза подряд": "Tap the pet 3 times in a row",
+    "Реплики из фоновых чатов": "Replies from background chats",
+    "Питомец (работает без ключа)": "Pet (works without API key)",
+    "Вид, маскот и спрайты": "Look, Mascot & Sprites",
+    "Повадки питомца": "Pet Behavior",
+    "Гравитация, сон, еда, реакции": "Gravity, sleep, food, reactions",
+    "Игры, магазин и уход": "Games, Shop & Care",
+    "Свои оффлайн-фразы": "Custom Offline Phrases",
+    "Помодоро и таймер": "Pomodoro & Timer",
+    "Статистика и ачивки": "Stats & Achievements",
+    "Дневник, счётчики, награды": "Diary, counters, rewards",
+    "Другое": "Other",
+    "Редактор кода и файлы": "Code Editor & Files",
+    "Python/HTML, превью, Загрузки": "Python/HTML, preview, Downloads",
+    "Очистка и сброс": "Cleanup & Reset",
+    "Память, кэш, токены, ключи": "Memory, cache, tokens, keys",
+    "Дебаг и логи": "Debug & Logs",
+    "Отчёт и диагностика ошибок": "Diagnostics and error report",
+    "Помощь и команды": "Help & Commands",
+    "Список команд для чата": "Chat command list",
+    "Обучение по плагину": "Plugin Onboarding",
+    "Пройти знакомство ещё раз": "Replay quick tour",
+    # UI & Style page
+    "Стиль интерфейса": "Interface Style",
+    "Тема": "Theme",
+    "Акцентный цвет": "Accent Color",
+    "Свой HEX-цвет": "Custom HEX Color",
+    "Например #FF4081 (пусто = пресет)": "e.g. #FF4081 (empty = preset)",
+    "Фон чата": "Chat Background",
+    "Стиль пузырей": "Bubble Style",
+    "Облачко питомца": "Pet Speech Bubble",
+    "Настоящий Blur (GPU)": "Real GPU Blur",
+    "Размытие фона за окнами (Android 12+)": "Backdrop blur behind panels (Android 12+)",
+    "Скругление (пресет)": "Corner Radius (Preset)",
+    "Размер текста": "Text Size",
+    "Изменения применяются сразу при открытии чата и панелей.": "Changes apply immediately when opening chat and panels.",
+    "Чипы и плашки в чате": "Chat Chips & Bar",
+    "Положение плашек": "Chips Position",
+    "Чип «Права AI»": "AI Perms Chip",
+    "Уровень: Review/Default/Auto/Turbo": "Level: Review/Default/Auto/Turbo",
+    "Чип «Профиль»": "Profile Chip",
+    "Авто / План / Код / Ревью": "Auto / Plan / Code / Review",
+    "Чип «Думать»": "Think Chip",
+    "Уровень размышлений AI": "AI reasoning level",
+    "Чип «Поиск»": "Web Search Chip",
+    "Вкл/выкл веб-поиск": "Toggle web search",
+    "Чип «Файлы»": "Files Chip",
+    "Вкл/выкл работу с файлами": "Toggle file tools",
+    "Чип «Чат»": "Chat Chip",
+    "Пересказ открытого чата": "Summarize active chat",
+    "Чип «Стиль»": "Style Chip",
+    "Кратко / Подробно / Авто": "Short / Detailed / Auto",
+    "Открыть чат и проверить": "Open Chat & Preview",
+    "Посмотреть выбранный стиль": "Preview selected style",
+    # FAB & Model & Local
+    "Позиция": "Position",
+    "Размер кнопки": "Button Size",
+    "Визуальный редактор": "Visual Editor",
+    "Пресеты, сдвиги X/Y и прозрачность": "Presets, X/Y offset & opacity",
+    "Сбросить позицию": "Reset Position",
+    "Вернуть справа над полем ввода": "Restore bottom-right above input",
+    "AI-ассистент": "AI Assistant",
+    "Чат, команды и запросы к API": "Chat, commands & API calls",
+    "Провайдер": "Provider",
+    "Где взять API-ключ": "Where to get an API key",
+    "Ввести ключ и endpoint": "Enter API key & endpoint",
+    "Ключ хранится локально в плагине": "Stored locally in plugin settings",
+    "Модель": "Model",
+    "Каталог моделей": "Model Catalog",
+    "Поиск и фильтр бесплатных": "Search & filter free models",
+    "Автосмена моделей": "Auto Model Fallback",
+    "При лимите берёт другой ключ / :free": "Switch key or :free on rate limit",
+    "Размышления AI": "AI Reasoning",
+    "Менеджер моделей": "Local Model Manager",
+    "Поиск GGUF на HF, файлы и запуск": "HF GGUF search, files & setup",
+    "Выбрать модель с телефона": "Pick GGUF File from Device",
+    "Запуск в Termux (Ollama)": "Run in Termux (Ollama)",
+    "Команда Modelfile + автозаполнение": "Modelfile command + auto-fill",
+    "Остановить Ollama": "Stop Ollama",
+    "Скопировать pkill ollama": "Copy pkill ollama",
+    "Проверить связь": "Test Connection",
+    "Пинг сервера и автовыбор модели": "Ping server & auto-pick model",
+    "Адрес и движок": "Endpoint & Engine",
+    "URL сервера": "Server URL",
+    "Движок: llama.cpp (8080)": "Engine: llama.cpp (8080)",
+    "Движок: Ollama (11434)": "Engine: Ollama (11434)",
+    # Limits, Reactions, Tools, Permissions, Memory, Optimization
+    "Память": "Memory",
+    "Кэш ответов": "Response Cache",
+    "Повторный вопрос не тратит токены": "Repeated prompt uses zero tokens",
+    "Очистить память и кэш": "Clear Memory & Cache",
+    "Забыть чаты и кэш ответов": "Clear chat context & cache",
+    "События Telegram": "Telegram Events",
+    "AI-реакции на чужие": "AI Reactions to Incoming",
+    "Только в открытом чате": "Active chat only",
+    "Реакции на важное": "Important Message Alerts",
+    "Проверка моих (AI)": "Check My Messages (AI)",
+    "Копить фоновые реакции": "Log Background Reactions",
+    "Наблюдение": "Observation Mode",
+    "Только каналы и группы": "Channels & Groups Only",
+    "Личные чаты не отправляются": "Private chats are never sent",
+    "Злится по-настоящему": "Real Anger Mode",
+    "AI управляет питомцем": "AI Pet Control",
+    "Эмоции и анимации от модели": "Emotions & animations from AI",
+    "Вызов инструментов": "Tool Calling",
+    "Файлы питомца": "Sandbox Files",
+    "Создавать и править .py/.html/.json": "Create & edit .py/.html/.json",
+    "Отправка файлов": "File Sending",
+    "Куда слать файлы": "File Destination",
+    "Инструменты агента": "Agent Tools",
+    "Память, план, напоминания, черновики": "Memory, plans, reminders, drafts",
+    "Веб-поиск для AI": "AI Web Search",
+    "DuckDuckGo и чтение страниц": "DuckDuckGo & webpage reader",
+    "Менять настройки (AI)": "Allow AI to Change Settings",
+    "Менять настройки песочницы": "Allow AI Sandbox Config",
+    "Код от AI": "AI Code Output",
+    "Код сразу в редактор": "Open Code in Editor",
+    "Сохранять код файлом": "Auto-Save Code Files",
+    "Режим личности": "Personality Mode",
+    "Свой промпт (режим 4)": "Custom System Prompt",
+    "Имя питомца": "Pet Name",
+    "Вид и имя": "Appearance & Name",
+    "Показать компаньона": "Show Companion",
+    "Размер": "Size",
+    "Маскот": "Mascot",
+    "Аксессуары и слои": "Accessories & Layers",
+    "Окрас питомца": "Pet Color Theme",
+    "Редактор спрайтов (18×13)": "Sprite Editor (18×13)",
+    "Магазин аксессуаров": "Accessory Shop",
+    "Рост с уровнями": "Grow with Levels",
+    "Повадки": "Behavior",
+    "Режим тамагочи": "Tamagotchi Mode",
+    "Реплики и реакции": "Offline Phrases",
+    "Засыпает": "Auto Sleep",
+    "Гравитация": "Gravity",
+    "Ветер от скролла": "Scroll Wind",
+    "Гуляет сам": "Free Roaming",
+    "Угощения на экране": "On-Screen Treats",
+    "Реакция на тряску": "Shake Reaction",
+    "Танцы под музыку": "Music Dance",
+    "Игра с монетками": "Coin Mini-Game",
+    "Приносит картинки": "Auto Fetch Pictures",
+    "Иногда приносит фото из сети": "Occasionally fetches web photos (off by default)",
+    "Вибрация": "Haptics",
+    "Уровень по умолчанию": "Default Level",
+    "Уровень в чате": "Chat Permission Level",
+    "Права каждого действия AI": "Per-Action AI Permissions",
+    "Сбросить права": "Reset Permissions",
+    "Вернуть безопасные значения": "Restore safe defaults",
+    "Чтение и контекст": "Reading & Context",
+    "Читать чужие сообщения": "Read Incoming Messages",
+    "Читать мои сообщения": "Read My Messages",
+    "Передавать активность": "Share Activity State",
+    "Журнал моих действий": "Action History Log",
+    "Локация (город)": "Location (City)",
+    "Статус онлайна (реакции)": "Online Status (Reactions)",
+    "Выкл = статус онлайна скрыт для AI": "Off = online status hidden from AI",
+    "Чтение ввода (печать)": "Read Input Field (Typing)",
+    "Действия и песочница": "Actions & Sandbox",
+    "Поиск в интернете": "Web Search",
+    "Работа с файлами": "File Operations",
+    "Управлять питомцем": "Control Pet",
+    "Инкогнито и приватность": "Incognito & Privacy",
+    "Режим инкогнито": "Incognito Mode",
+    "Очистить исключения": "Clear Exceptions",
+    "Локальный дневник": "Local Diary",
+    "Редактор кода": "Code Editor",
+    "Редактор Python": "Python Editor",
+    "Редактор HTML": "HTML Editor",
+    "JS в HTML-превью": "JS in HTML Preview",
+    "Сеть в HTML-превью": "Network in HTML Preview",
+    "Сохранять в Download": "Save to Downloads",
+    "Уровень оптимизации": "Optimization Level",
+    "Режим": "Mode",
+    "Папка агента и ОЗУ": "Agent Folder & RAM",
+    "Занято в папке агента": "Agent Folder Usage",
+    "Очистить кэш ОЗУ": "Flush RAM Cache",
+    "Своя настройка (уровень 4)": "Custom Profile (Level 4)",
+    "Частота питомца": "Pet Frame Rate",
+    "GPU Blur и прозрачность": "GPU Blur & Opacity",
+    "Анимации интерфейса": "UI Animations",
+    "Частицы питомца": "Pet Particles",
+    "Градиенты и тени": "Gradients & Shadows",
+    "Полки UI и ветер": "UI Shelves & Wind",
+    "Датчик тряски": "Shake Sensor",
+    "Память агента": "Agent Memory",
+    "Запоминать факты и заметки о тебе": "Remember facts and notes about you",
+    "Персонализация (общая)": "Personalization (Master)",
+    "Общий рубильник всех источников ниже": "Master toggle for all sources below",
+    "Сводка: что знает агент": "Summary: What Agent Knows",
+    "Источники персонализации": "Personalization Sources",
+    "По лайкам 👍": "From Likes 👍",
+    "По дизлайкам 👎": "From Dislikes 👎",
+    "По длине сообщений": "From Message Length",
+    "По «короче / подробнее»": "From Short/Detailed Commands",
+    "По заметкам о тебе": "From Saved Notes",
+    "По скиллам (.md/.txt)": "From Skill Files (.md/.txt)",
+    "Очистить всю память": "Clear All Memory",
+    "Сбросить счётчик токенов": "Reset Token Counter",
+    "Очистить чат с питомцем": "Clear Pet Chat",
+    "Удалить API-ключи": "Delete API Keys",
+    "Проверить связь с AI": "Ping AI Provider",
+    # Chat, Plan, Photo picker, Search, Buttons
+    "Сообщение": "Message",
+    "План реализации": "Implementation Plan",
+    "Выполнить": "Proceed",
+    "Шаги": "Steps",
+    "Недавние фото": "Recent Photos",
+    "Галерея": "Gallery",
+    "Недавние": "Recent",
+    "Скриншоты": "Screenshots",
+    "Камера": "Camera",
+    "Загрузки": "Downloads",
+    "Открыть внешнюю галерею": "Open External Gallery",
+    "Права": "Perms",
+    "Профиль: Авто": "Profile: Auto",
+    "План": "Plan",
+    "Код": "Code",
+    "Ревью": "Review",
+    "Думать": "Think",
+    "Поиск": "Web",
+    "Файлы": "Files",
+    "Чат": "Chat",
+    "Закрыть": "Close",
+    "Отмена": "Cancel",
+    "Готово": "Done",
+    "Сохранить": "Save",
+    "Копировать": "Copy",
+    "Повторить": "Retry",
+    "Назад": "Back",
+    "Далее": "Next",
+    "Пропустить": "Skip",
+    "Например: оптимизация, папка, блюр, онлайн…": "e.g. optimization, folder, blur, online…",
+    "Встроенная (Недавние с превью)": "Built-in (Recent with preview)",
+    "Автосбор раз в день": "Daily Auto-Digest",
+    "▶ Собрать дайджест": "▶ Run Digest Now",
+    "⬜ Снять выбор": "⬜ Clear Selection",
+    "Темы выжимки": "Digest Topics",
+    "Час автосбора": "Daily Digest Hour",
+    "Пауза агента": "Pause Agent",
+    "Что накопилось": "Saved Items",
+    "Все ключи и ротация": "All Keys & Rotation",
+    "Сохранить и активировать": "Save & Activate",
+    "Где взять ключ": "Get an API Key",
+}
+
+
+def _tr(text):
+    """Переводит UI-строку на английский, если Telegram на не-русском языке (LocaleController)."""
+    s = str(text or "")
+    if not s or not _is_en():
+        return s
+    hit = _UI_EN.get(s)
+    if hit is not None:
+        return hit
+    # Частые шаблонные префиксы (динамические подписи настроек и чипов)
+    for ru_p, en_p in (
+        ("Непрочитанные: ", "Unread: "),
+        ("Права: ", "Perms: "),
+        ("Профиль: ", "Profile: "),
+        ("Работал ", "Worked for "),
+        ("От ", "From "),
+        ("Каналов: ", "Channels: "),
+        ("Надето: ", "Equipped: "),
+        ("Баланс: ", "Balance: "),
+        ("Дневной лимит токенов", "Daily Token Limit"),
+        ("Лимит ответа (токены)", "Reply Token Limit"),
+        ("Сообщений в памяти", "Memory Messages"),
+        ("Шагов инструментов", "Tool Rounds"),
+        ("Папка агента (МБ)", "Agent Folder Quota (MB)"),
+    ):
+        if s.startswith(ru_p):
+            tail = s[len(ru_p):]
+            tail = (tail
+                    .replace(" вкл", " on").replace(" выкл", " off")
+                    .replace(" ток.", " tok.").replace(" шагов", " steps")
+                    .replace(" сек", "s").replace(" с", "s")
+                    .replace(" до ", " to ").replace("0 — безлимит", "0 — unlimited")
+                    .replace("вручную", "manual").replace("• прозр. ", "• opacity "))
+            return en_p + tail
+    return s
 
 
 # Всё, что плагин пишет через log(), плюс пометки dbg(), копится в кольцевом
@@ -2038,7 +2405,7 @@ class PixelAiPlugin(BasePlugin):
                 if as_int(getattr(Build.VERSION, "SDK_INT", 0), 0) >= 30:
                     ins = decor.getRootWindowInsets()
                     if ins is not None:
-                        wi_type = jclass("android.view.WindowInsets$Type")
+                        wi_type = _jcls("android.view.WindowInsets$Type")
                         return bool(ins.isVisible(wi_type.ime()))
             except Exception:
                 pass
@@ -2215,8 +2582,8 @@ class PixelAiPlugin(BasePlugin):
             }
             own.discard(None)
             radius_px = max(1.0, float(AndroidUtilities.dp(24.0 * blur_pct / 100.0)))
-            re_cls = jclass("android.graphics.RenderEffect")
-            tile_clamp = jclass("android.graphics.Shader$TileMode").CLAMP
+            re_cls = _jcls("android.graphics.RenderEffect")
+            tile_clamp = _jcls("android.graphics.Shader$TileMode").CLAMP
             effect = re_cls.createBlurEffect(float(radius_px), float(radius_px), tile_clamp)
             targets = []
             cnt = int(decor.getChildCount() or 0)
@@ -2366,25 +2733,43 @@ class PixelAiPlugin(BasePlugin):
     # при каждом построении страницы, то есть при каждом заходе в настройки.
 
     def _on_off(self, value):
+        if _is_en():
+            return "on" if value else "off"
         return "вкл" if value else "выкл"
+
+    def _localize_items(self, items):
+        """Локализует список элементов настроек exteraGram через LocaleController при EN-локали."""
+        if not _is_en() or not items:
+            return items
+        for it in items:
+            try:
+                if hasattr(it, "text") and isinstance(it.text, str):
+                    it.text = _tr(it.text)
+                if hasattr(it, "subtext") and isinstance(it.subtext, str) and it.subtext:
+                    it.subtext = _tr(it.subtext)
+                if hasattr(it, "items") and isinstance(it.items, (list, tuple)):
+                    it.items = [_tr(x) if isinstance(x, str) else x for x in it.items]
+            except Exception:
+                pass
+        return items
 
     def _toggle(self, key, text, subtext="", icon="msg_settings", default=None):
         """Строка-переключатель с сохранением в кэш конфига."""
         if default is None:
             default = bool(self._cfg.get(key, False))
-        return Switch(key=key, text=text, default=default, subtext=subtext, icon=icon,
+        return Switch(key=key, text=_tr(text), default=default, subtext=_tr(subtext), icon=icon,
                       on_change=lambda v, k=key: self._on_cfg_change(k, bool(v)))
 
     def _row(self, text, subtext="", icon="msg_info", fn=None, page=None, red=False):
-        kwargs = {"text": text, "icon": icon}
+        kwargs = {"text": _tr(text), "icon": icon}
         if subtext:
-            kwargs["subtext"] = subtext
+            kwargs["subtext"] = _tr(subtext)
         if fn is not None:
             kwargs["accent"] = True
             kwargs["on_click"] = lambda _v=None, f=fn: f()
         if page is not None:
             kwargs["accent"] = True
-            kwargs["create_sub_fragment"] = page
+            kwargs["create_sub_fragment"] = lambda f=page: self._localize_items(f())
         if red:
             kwargs["red"] = True
         return Text(**kwargs)
@@ -2394,13 +2779,21 @@ class PixelAiPlugin(BasePlugin):
         spec = NUM_SETTINGS[key]
         raw = self.get_setting(key, None)
         text = str(raw).strip() if raw is not None and str(raw).strip() else str(spec[1])
-        unit = " токенов" if key in ("ai_daily_cap", "ai_resp_tokens") else (
-            " МБ" if key == "agent_dir_max_mb" else (
-                " сек" if key.endswith("_cd") or key == "ai_timeout" else ""))
-        sub = "От %s до %s%s" % (spec[2], spec[3], unit)
-        if key in ("ai_daily_cap", "agent_dir_max_mb"):
-            sub += ". 0 — безлимит"
-        return Input(key=key, text=spec[4], default=text, subtext=sub, icon=icon,
+        if _is_en():
+            unit = " tokens" if key in ("ai_daily_cap", "ai_resp_tokens") else (
+                " MB" if key == "agent_dir_max_mb" else (
+                    " s" if key.endswith("_cd") or key == "ai_timeout" else ""))
+            sub = "From %s to %s%s" % (spec[2], spec[3], unit)
+            if key in ("ai_daily_cap", "agent_dir_max_mb"):
+                sub += ". 0 — unlimited"
+        else:
+            unit = " токенов" if key in ("ai_daily_cap", "ai_resp_tokens") else (
+                " МБ" if key == "agent_dir_max_mb" else (
+                    " сек" if key.endswith("_cd") or key == "ai_timeout" else ""))
+            sub = "От %s до %s%s" % (spec[2], spec[3], unit)
+            if key in ("ai_daily_cap", "agent_dir_max_mb"):
+                sub += ". 0 — безлимит"
+        return Input(key=key, text=_tr(spec[4]), default=text, subtext=sub, icon=icon,
                      on_change=lambda v, k=key: self._on_num_change(k, v))
 
     def _on_num_change(self, key, value):
@@ -2455,7 +2848,7 @@ class PixelAiPlugin(BasePlugin):
         name = self._pet_name()
         mode = clamp(as_int(self._cfg.get("ai_mode", AI_MODE_AUTO), AI_MODE_AUTO), 0, len(AI_MODE_ITEMS) - 1)
         unread = self._log_unread()
-        return [
+        return self._localize_items([
             self._row("Поиск по настройкам", "Найти любой пункт, лимит или эффект",
                       "msg_search", fn=self._show_settings_search),
             Divider(),
@@ -2558,12 +2951,12 @@ class PixelAiPlugin(BasePlugin):
             self._row("Помощь и команды", "Список команд для чата", "msg_help", fn=self._show_help),
             self._row("Обучение по плагину", "Пройти знакомство ещё раз", "msg_help",
                       fn=lambda: self._tour(0)),
-        ]
+        ])
 
     @staticmethod
     def _percent(used, cap):
         if cap <= 0:
-            return "без лимита"
+            return "unlimited" if _is_en() else "без лимита"
         return "%d%%" % int(min(100, round(100.0 * used / float(cap))))
 
     def _page_ui_style(self):
@@ -3964,7 +4357,7 @@ class PixelAiPlugin(BasePlugin):
         top_bar.setGravity(Gravity.CENTER_VERTICAL)
         self._attach_sheet_drag(top_bar, root, card, self._close_panel)
         head = TextView(activity)
-        head.setText(str(title))
+        head.setText(_tr(str(title)))
         self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
         self._attach_sheet_drag(head, root, card, self._close_panel)
@@ -4404,7 +4797,8 @@ class PixelAiPlugin(BasePlugin):
         rows = [(option, lambda option=option: pick(option)) for option in options]
         if self._current_activity() is None:
             return "ask_user: экран Telegram недоступен — ответь текстом без вариантов"
-        self._show_list_panel("❓ " + question, rows, "Твой ответ уйдёт в чат с питомцем как сообщение.")
+        self._on_ui(lambda q=question, r=rows: self._show_list_panel(
+            "❓ " + q, r, "Твой ответ уйдёт в чат с питомцем как сообщение."))
         return "ask_user: вопрос показан пользователю. Дождись его ответа и продолжай по нему."
 
     # --- напоминания ---
@@ -6508,19 +6902,32 @@ class PixelAiPlugin(BasePlugin):
 
     def _insert_into_input(self, text):
         """Вставляет текст в поле ввода текущего чата (дописывает в конец,
-        не затирая черновик). Возвращает True при успехе."""
-        try:
-            field = self._chat_input_field()
-            if field is None:
-                return False
-            current = str(field.getText() or "").strip()
-            field.setText((current + "\n" if current else "") + str(text)[:4000])
+        не затирая черновик). Безопасно работает с любого потока. Возвращает True при успехе."""
+        done_ev = threading.Event()
+        ok_box = [False]
+
+        def _do_insert():
             try:
-                field.setSelection(field.getText().length())
-            except Exception:
-                pass
-            self._say_custom("Вставил текст в поле ввода — проверь и отправь.", True)
-            return True
+                field = self._chat_input_field()
+                if field is None:
+                    return
+                current = str(field.getText() or "").strip()
+                field.setText((current + "\n" if current else "") + str(text)[:4000])
+                try:
+                    field.setSelection(field.getText().length())
+                except Exception:
+                    pass
+                self._say_custom("Вставил текст в поле ввода — проверь и отправь.", True)
+                ok_box[0] = True
+            except Exception as e:
+                log("[%s] insert_text: %s" % (__id__, e))
+            finally:
+                done_ev.set()
+
+        try:
+            self._on_ui(_do_insert)
+            done_ev.wait(timeout=2.0)
+            return ok_box[0]
         except Exception as e:
             log("[%s] insert_text: %s" % (__id__, e))
             return False
@@ -6646,7 +7053,7 @@ class PixelAiPlugin(BasePlugin):
             ("🔓 Всегда разрешать «%s»" % cat_label, lambda: run_now(True)),
             ("❌ Отклонить", deny_now),
         ]
-        self._show_panel("🔐 Подтверди действие AI", body, buttons)
+        self._on_ui(lambda b=body, btns=buttons: self._show_panel("🔐 Подтверди действие AI", b, btns))
         self._work_trace_add("⏳ Ждёт подтверждения: %s" % do)
         return "%s: запрос подтверждения отправлен пользователю" % do
 
@@ -11636,7 +12043,8 @@ class PixelAiPlugin(BasePlugin):
             self._presence = None
             return
         try:
-            user = MessagesController.getInstance(0).getUser(int(self._chat_dialog))
+            acc = as_int(getattr(UserConfig, "selectedAccount", 0), 0)
+            user = MessagesController.getInstance(acc).getUser(int(self._chat_dialog))
             status = getattr(user, "status", None)
             if status is None:
                 return
@@ -12175,18 +12583,32 @@ class PixelAiPlugin(BasePlugin):
                 or head.startswith((b"GIF87a", b"GIF89a")))
 
     def _download_image_bytes(self, url, ua=None, timeout=8):
-        if not url or not str(url).startswith(("http://", "https://")):
+        u = str(url or "").strip()
+        if not u:
             return None
         try:
-            req = urllib.request.Request(str(url), headers={
+            parsed = urlparse(u)
+            if parsed.scheme.lower() != "https" or not parsed.hostname:
+                return None
+            if not host_is_public(parsed.hostname):
+                return None
+        except Exception:
+            return None
+        try:
+            req = urllib.request.Request(u, headers={
                 "User-Agent": ua or self._PIC_BROWSER_UA,
                 "Accept": "image/jpeg,image/png,image/webp,image/*;q=0.8,*/*;q=0.5",
             })
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            opener = urllib.request.build_opener(_SafeHttpsRedirect)
+            with opener.open(req, timeout=timeout) as resp:
+                final_url = str(resp.geturl() or u)
+                fp = urlparse(final_url)
+                if fp.scheme.lower() != "https" or not host_is_public(fp.hostname or ""):
+                    return None
                 raw = resp.read(2 * 1024 * 1024)
             return raw if self._is_valid_image_bytes(raw) else None
         except Exception as e:
-            dbg("pic", "dl err %s: %s" % (str(url)[:50], str(e)[:60]))
+            dbg("pic", "dl err %s: %s" % (u[:50], str(e)[:60]))
             return None
 
     def _fetch_web_image(self, query):
@@ -12507,14 +12929,14 @@ class PixelAiPlugin(BasePlugin):
             except Exception:
                 return None
         try:
-            cb = jclass("org.telegram.ui.Components.CubicBezierInterpolator")
+            cb = _jcls("org.telegram.ui.Components.CubicBezierInterpolator")
             if kind == "ease_out":
                 return getattr(cb, "EASE_OUT", None) or cb.DEFAULT
             return getattr(cb, "EASE_OUT_QUINT", None) or getattr(cb, "EASE_OUT", None) or cb.DEFAULT
         except Exception:
             pass
         try:
-            return jclass("android.view.animation.DecelerateInterpolator")(2.4)
+            return _jcls("android.view.animation.DecelerateInterpolator")(2.4)
         except Exception:
             return None
 
@@ -12887,7 +13309,7 @@ class PixelAiPlugin(BasePlugin):
         bg = GradientDrawable()
         tl, tr, br, bl = [float(AndroidUtilities.dp(r)) for r in radii_dp]
         try:
-            jfloat = jclass("java.lang.Float").TYPE
+            jfloat = _jcls("java.lang.Float").TYPE
             bg.setCornerRadii(jarray(jfloat)([tl, tl, tr, tr, br, br, bl, bl]))
         except Exception:
             bg.setCornerRadius(max(tl, tr, br, bl))
@@ -13047,7 +13469,7 @@ class PixelAiPlugin(BasePlugin):
             r_dr = getattr(self, "_tg_r_drawable", None)
             if r_dr is None:
                 try:
-                    r_dr = jclass("org.telegram.messenger.R$drawable")
+                    r_dr = _jcls("org.telegram.messenger.R$drawable")
                 except Exception:
                     r_dr = False
                 self._tg_r_drawable = r_dr
@@ -13078,7 +13500,7 @@ class PixelAiPlugin(BasePlugin):
                 if rid > 0:
                     dr = None
                     try:
-                        dr = jclass("androidx.core.content.ContextCompat").getDrawable(ctx, rid)
+                        dr = _jcls("androidx.core.content.ContextCompat").getDrawable(ctx, rid)
                     except Exception:
                         dr = None
                     if dr is None:
@@ -13093,8 +13515,8 @@ class PixelAiPlugin(BasePlugin):
                             tinted = False
                         if not tinted:
                             try:
-                                pd_mode = jclass("android.graphics.PorterDuff$Mode").SRC_IN
-                                pd_cf = jclass("android.graphics.PorterDuffColorFilter")
+                                pd_mode = _jcls("android.graphics.PorterDuff$Mode").SRC_IN
+                                pd_cf = _jcls("android.graphics.PorterDuffColorFilter")
                                 dr.setColorFilter(pd_cf(jint(tint_color), pd_mode))
                             except Exception:
                                 pass
@@ -13407,7 +13829,7 @@ class PixelAiPlugin(BasePlugin):
         """Нативная кнопка Telegram Android: 10dp концентрический радиус, Roboto Medium, ripple-отклик."""
         pal = self._ui_palette()
         btn = TextView(context)
-        btn.setText(label)
+        btn.setText(_tr(label))
         self._typo(btn, "chip" if small else "button", pal["fd"])
         rad = 14 if small else 10
         bg_col = pal["accent"] if accent else pal["surface_alt"]
@@ -13488,7 +13910,7 @@ class PixelAiPlugin(BasePlugin):
         top_bar.setGravity(Gravity.CENTER_VERTICAL)
         self._attach_sheet_drag(top_bar, root, card, self._close_panel)
         head = TextView(activity)
-        head.setText(title)
+        head.setText(_tr(title))
         self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
         self._attach_sheet_drag(head, root, card, self._close_panel)
@@ -13571,7 +13993,7 @@ class PixelAiPlugin(BasePlugin):
         hrow.setOrientation(LinearLayout.HORIZONTAL)
         hrow.setGravity(Gravity.CENTER_VERTICAL)
         head = TextView(activity)
-        head.setText(title)
+        head.setText(_tr(title))
         self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
         hlp2 = LinearLayout.LayoutParams(0, -2, 1.0)
@@ -15787,21 +16209,60 @@ class PixelAiPlugin(BasePlugin):
             out.append((call_id, text))
         return out
 
+    _BG_IO_TOOLS = frozenset({
+        "web_search", "fetch_url",
+        "send_file", "write_file", "edit_file", "read_file", "list_files",
+        "glob", "delete_file", "search_files", "run_python",
+        "get_time_location", "run_digest", "remember", "todo",
+        "reminder", "add_reminder", "list_reminders", "delete_reminder",
+        "draft", "save_draft", "list_drafts",
+    })
+
+    @classmethod
+    def _needs_bg_thread(cls, item):
+        """True для любых инструментов с сетью, диском, MediaStore или вычислениями (нельзя блокировать UI)."""
+        _cid, action = item
+        if isinstance(action, str):
+            return False
+        if not isinstance(action, dict):
+            return False
+        return str(action.get("do", "")) in cls._BG_IO_TOOLS
+
     def _ai_continue(self, req, plain, local, web, native):
         if self._unloaded:
             return
-        if not web:
-            self._ai_after_tools(req, plain, self._run_tools(req, local), native)
+        combined = list(local) + list(web)
+        has_bg = bool(web) or any(self._needs_bg_thread(it) for it in combined)
+        if not has_bg:
+            self._ai_after_tools(req, plain, self._run_tools(req, combined), native)
             return
 
+        # Лёгкие UI-инструменты (set, insert_text, ask_user, строковые отказы) исполняем сразу на UI,
+        # а все сетевые/дисковые/MediaStore инструменты (send_file, get_time_location, write_file, web и т.д.) — в фоне!
+        indexed_results = [None] * len(combined)
+        bg_indexed = []
+        for idx, it in enumerate(combined):
+            if self._needs_bg_thread(it):
+                bg_indexed.append((idx, it))
+            else:
+                res = self._run_tools(req, [it])
+                indexed_results[idx] = res[0] if res else (it[0], "")
+
         def worker():
-            pairs = self._run_tools(req, local + web)
-            run_on_ui_thread(lambda: self._ai_after_tools(req, plain, pairs, native))
+            try:
+                bg_pairs = self._run_tools(req, [it for _idx, it in bg_indexed])
+                for (idx, _it), pair in zip(bg_indexed, bg_pairs):
+                    indexed_results[idx] = pair
+                final_pairs = [p for p in indexed_results if p is not None]
+                run_on_ui_thread(lambda: self._ai_after_tools(req, plain, final_pairs, native))
+            except Exception as e:
+                log("[%s] tool worker error: %s" % (__id__, e))
+                run_on_ui_thread(lambda err=str(e)[:160]: self._ai_fail(req, err))
 
         try:
-            threading.Thread(target=worker, name="PxWeb", daemon=True).start()
+            threading.Thread(target=worker, name="PxTool", daemon=True).start()
         except Exception as e:
-            log("[%s] web worker error: %s" % (__id__, e))
+            log("[%s] tool thread start error: %s" % (__id__, e))
             self._ai_fail(req, str(e)[:160])
 
     def _ai_after_tools(self, req, plain, pairs, native):
@@ -16746,7 +17207,7 @@ class PixelAiPlugin(BasePlugin):
                 chat["title"] = title[:36] + ("…" if len(title) > 36 else "")
 
     def _log_unread(self):
-        return sum(1 for chat in getattr(self, "_chats", []) for e in chat["log"] if e.get("new"))
+        return sum(1 for chat in (getattr(self, "_chats", None) or []) for e in chat["log"] if e.get("new"))
 
     def _log_add(self, role, text, dialog=0, chat="", unread=False, code=None, lang=None,
                  tools=None, plan=None, plan_title="", plan_proceed=False, elapsed=0):
@@ -17399,10 +17860,11 @@ class PixelAiPlugin(BasePlugin):
         if self._chat_widgets is None or not pairs:
             return
         for (view, simple), (text, selected, _f) in zip(pairs, self._chat_chips_defs()):
+            t_lbl = _tr(text)
             if simple:
-                self._try("chip text", view.setText, text)
+                self._try("chip text", view.setText, t_lbl)
             else:
-                self._try("chip style", self._style_chip, view, text, selected)
+                self._try("chip style", self._style_chip, view, t_lbl, selected)
 
     def _toggle_setting(self, key, text):
         self._cfg[key] = not self._cfg.get(key, False)
@@ -17919,7 +18381,7 @@ class PixelAiPlugin(BasePlugin):
         hrow.setGravity(Gravity.CENTER_VERTICAL)
         self._attach_sheet_drag(hrow, root, card, self._close_panel)
         head = TextView(activity)
-        head.setText("Недавние фото")
+        head.setText(_tr("Недавние фото"))
         self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
         hrow.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
@@ -18702,7 +19164,7 @@ class PixelAiPlugin(BasePlugin):
         hdr_left = TextView(ctx)
         self._typo(hdr_left, "row_sub", pal["fd"])
         hdr_left.setTextColor(pal["sub"])
-        hdr_left.setText(("Работал %s" % self._fmt_elapsed(elapsed)) if elapsed > 0 else "Шаги")
+        hdr_left.setText((_tr("Работал %s" % self._fmt_elapsed(elapsed))) if elapsed > 0 else _tr("Шаги"))
         hdr_row.addView(hdr_left, LinearLayout.LayoutParams(-2, -2))
 
         chev_iv = ImageView(ctx)
@@ -18716,9 +19178,9 @@ class PixelAiPlugin(BasePlugin):
         self._typo(hdr_right, "row_sub", pal["fd"])
         hdr_right.setTextColor(pal["sub"])
         if total_n > 0:
-            hdr_right.setText("•  %d/%d шагов" % (done_n, total_n))
+            hdr_right.setText(("•  %d/%d steps" if _is_en() else "•  %d/%d шагов") % (done_n, total_n))
         else:
-            hdr_right.setText("•  %d инстр." % len(tools))
+            hdr_right.setText(("•  %d tools" if _is_en() else "•  %d инстр.") % len(tools))
         hdr_row.addView(hdr_right, LinearLayout.LayoutParams(-2, -2))
 
         body_card = LinearLayout(ctx)
@@ -18808,7 +19270,7 @@ class PixelAiPlugin(BasePlugin):
             flp_i.rightMargin = AndroidUtilities.dp(8)
             hrow.addView(fiv, flp_i)
         t_tv = TextView(ctx)
-        t_tv.setText(str(title or "План реализации"))
+        t_tv.setText(_tr(str(title or "План реализации")))
         self._typo(t_tv, "row_title", pal["fd"])
         t_tv.setTextColor(pal["text"])
         hrow.addView(t_tv, LinearLayout.LayoutParams(0, -2, 1.0))
@@ -18816,7 +19278,10 @@ class PixelAiPlugin(BasePlugin):
 
         done_n = sum(1 for it in plan if it.get("status") == "done")
         sub_tv = TextView(ctx)
-        sub_tv.setText("Шагов: %d (выполнено %d) • нажми «Выполнить» для старта" % (len(plan), done_n))
+        sub_tv.setText((
+            "Steps: %d (done %d) • tap Proceed to start" if _is_en()
+            else "Шагов: %d (выполнено %d) • нажми «Выполнить» для старта"
+        ) % (len(plan), done_n))
         self._typo(sub_tv, "row_sub", pal["fd"])
         sub_tv.setTextColor(pal["sub"])
         if max_w:
@@ -18826,7 +19291,7 @@ class PixelAiPlugin(BasePlugin):
         card.addView(sub_tv, slp)
 
         btn = TextView(ctx)
-        btn.setText("Выполнить")
+        btn.setText(_tr("Выполнить"))
         self._typo(btn, "button", 0.0)
         btn.setTextColor(as_java_color(0xFFFFFFFF))
         btn.setGravity(Gravity.CENTER)
@@ -19484,7 +19949,7 @@ class PixelAiPlugin(BasePlugin):
             pass
 
         edit = EditText(activity)
-        edit.setHint("Сообщение")
+        edit.setHint(_tr("Сообщение"))
         edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.0 + pal["fd"])
         edit.setInputType(1 | 0x00020000 | 0x00080000)
         edit.setMaxLines(5)
@@ -21150,7 +21615,7 @@ class PixelAiPlugin(BasePlugin):
         hrow.setGravity(Gravity.CENTER_VERTICAL)
         self._attach_sheet_drag(hrow, root, card, self._close_panel)
         head = TextView(activity)
-        head.setText("Поиск по настройкам")
+        head.setText(_tr("Поиск по настройкам"))
         self._typo(head, "sheet_title", pal["fd"])
         head.setTextColor(pal["text"])
         hrow.addView(head, LinearLayout.LayoutParams(0, -2, 1.0))
@@ -21166,7 +21631,7 @@ class PixelAiPlugin(BasePlugin):
         srow.setBackground(self._round_bg(pal["surface_alt"], 14))
         srow.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4))
         search_et = EditText(activity)
-        search_et.setHint("Например: оптимизация, папка, блюр, онлайн…")
+        search_et.setHint(_tr("Например: оптимизация, папка, блюр, онлайн…"))
         search_et.setText(self._settings_q)
         search_et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.0 + pal["fd"])
         search_et.setTextColor(pal["text"])
